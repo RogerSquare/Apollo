@@ -13,7 +13,8 @@ public sealed record StreamInfo(string Uuid, string Name, int Width, int Height,
 
 /// <summary>The running app and the host policy it is using (Apollo's /api/session "app").</summary>
 /// <param name="ClientManagesPolicy">The device has its own desk monitor / desk audio controls (it used Apollo's /hostpolicy).</param>
-public sealed record AppInfo(string Name, string ClientName, bool VirtualDisplay, bool Paused, string Display, bool MuteDesk, int TouchScale, string? DisplayName, bool ClientManagesPolicy = false);
+/// <param name="GameState">What Apollo holds about the game behind the app: none, starting, running or ended. Null on an Apollo without the feature.</param>
+public sealed record AppInfo(string Name, string ClientName, bool VirtualDisplay, bool Paused, string Display, bool MuteDesk, int TouchScale, string? DisplayName, bool ClientManagesPolicy = false, string? GameState = null);
 
 public sealed record ApolloStatus(bool Reachable, StreamInfo? Stream, AppInfo? App, string GlobalDisplay, bool GlobalMuteDesk, int GlobalTouchScale)
 {
@@ -78,7 +79,8 @@ public sealed class ApolloApi : IDisposable
                     a.GetProperty("virtual_display").GetBoolean(), a.GetProperty("paused").GetBoolean(),
                     p.GetProperty("display").GetString() ?? "stock", p.GetProperty("mute_wavelink").GetBoolean(), TouchScaleOf(p),
                     a.TryGetProperty("display_name", out var dn) && dn.GetString() is { Length: > 0 } d ? d : null,
-                    a.TryGetProperty("client_manages_policy", out var cm) && cm.ValueKind == JsonValueKind.True);
+                    a.TryGetProperty("client_manages_policy", out var cm) && cm.ValueKind == JsonValueKind.True,
+                    a.TryGetProperty("game_state", out var gs) ? gs.GetString() : null);
             }
 
             var g = root.GetProperty("global");
@@ -105,6 +107,9 @@ public sealed class ApolloApi : IDisposable
 
     /// <summary>Complete a pairing the client started (it shows the PIN).</summary>
     public Task<bool> PairAsync(string pin, string name) => PostOkAsync("api/pin", new { pin, name });
+
+    /// <summary>Tell Apollo whether the game behind the running app is up: starting, running or ended.</summary>
+    public Task<bool> SetGameStateAsync(string state) => PostOkAsync("api/session/game-state", new { state });
 
     /// <summary>End the stream: closes the running app, which also restores the desk.</summary>
     public Task<bool> EndStreamAsync() => PostOkAsync("api/apps/close", new { });

@@ -1156,6 +1156,10 @@ namespace nvhttp {
         app_node.put("UUID", app.uuid);
         app_node.put("IDX", app.idx);
         app_node.put("ID", app.id);
+        if (!app.source.empty()) {
+          // Fork: lets a client tell the tray app's game entries from ones made by hand.
+          app_node.put("Source", app.source);
+        }
 
         apps.push_back(std::make_pair("App", std::move(app_node)));
       }
@@ -1176,6 +1180,8 @@ namespace nvhttp {
     }
 
   }
+
+  static void clear_game_state();  // fork: defined with /gamestate below
 
   void launch(bool &host_audio, resp_https_t response, req_https_t request) {
     print_req<SunshineHTTPS>(request);
@@ -1340,6 +1346,7 @@ namespace nvhttp {
           launch_session->client_undo_cmds.clear();
         }
 
+        clear_game_state();  // fork: a new launch starts with nothing reported
         auto err = proc::proc.execute(*app_iter, launch_session);
         if (err) {
           tree.put("root.<xmlattr>.status_code", err);
@@ -1534,6 +1541,75 @@ namespace nvhttp {
     headers.emplace("Content-Type", "image/png");
     response->write(SimpleWeb::StatusCode::success_ok, in, headers);
     response->close_connection_after_response = true;
+  }
+
+  // Whether the game behind the running app is up yet (fork). Apollo cannot see that itself for a
+  // game started through a launcher such as Steam: the tray app, which runs as the signed-in
+  // user, reports it over /api/session/game-state and the streaming device reads it over
+  // /gamestate. Kept for the app it was reported for and forgotten at every launch.
+  static std::mutex game_state_mutex;
+  static std::string game_state_app;
+  static std::string game_state_value;
+
+  static void clear_game_state() {
+    std::lock_guard lg {game_state_mutex};
+    game_state_app.clear();
+    game_state_value.clear();
+  }
+
+  bool set_game_state(const std::string &state) {
+    auto status = proc::proc.host_status();
+    if (!status) {
+      return false;
+    }
+    std::lock_guard lg {game_state_mutex};
+    game_state_app = status->app_name;
+    game_state_value = state;
+    return true;
+  }
+
+  std::string game_state() {
+    auto status = proc::proc.host_status();
+    std::lock_guard lg {game_state_mutex};
+    if (!status || status->app_name != game_state_app || game_state_value.empty()) {
+      return "none";
+    }
+    return game_state_value;
+  }
+
+  /**
+   * @brief Whether the game behind the running app is up yet (fork).
+   *
+   * `managed` is 1 when the running app is one a companion app reports on (it carries a source
+   * marker). `state` is what was last reported for it: none, starting, running or ended. A
+   * client can keep the stream out of sight until `running`, so the desktop is not shown while
+   * a launcher starts the game.
+   *
+   * @api_examples{/gamestate| GET| null}
+   */
+  void gamestate(resp_https_t response, req_https_t request) {
+    print_req<SunshineHTTPS>(request);
+
+    pt::ptree tree;
+    auto g = util::fail_guard([&]() {
+      std::ostringstream data;
+
+      pt::write_xml(data, tree);
+      response->write(data.str());
+      response->close_connection_after_response = true;
+    });
+
+    auto named_cert_p = get_verified_cert(request);
+    if (!(named_cert_p->perm & PERM::_allow_view)) {
+      tree.put("root.<xmlattr>.status_code", 403);
+      tree.put("root.<xmlattr>.status_message", "Permission denied");
+      return;
+    }
+
+    auto status = proc::proc.host_status();
+    tree.put("root.managed", status && !status->app_source.empty() ? 1 : 0);
+    tree.put("root.state", game_state());
+    tree.put("root.<xmlattr>.status_code", 200);
   }
 
   // Clients that have used /hostpolicy (fork). Kept in memory only: a client that manages its
@@ -1862,6 +1938,7 @@ namespace nvhttp {
     };
     https_server.resource["^/cancel$"]["GET"] = cancel;
     https_server.resource["^/hostpolicy$"]["GET"] = hostpolicy;
+    https_server.resource["^/gamestate$"]["GET"] = gamestate;
     https_server.resource["^/actions/clipboard$"]["GET"] = getClipboard;
     https_server.resource["^/actions/clipboard$"]["POST"] = setClipboard;
 

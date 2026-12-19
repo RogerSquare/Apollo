@@ -125,6 +125,29 @@ GET /hostpolicy?display=primary&mutedesk=1    same reply after the change. Eithe
   device. A client that wants this asks before every launch (Pythia does).
 - Stock Moonlight clients never call it, so nothing changes for them.
 
+### Is the game up yet (`/gamestate`, paired HTTPS port)
+
+Apollo cannot tell when a game started through a launcher such as Steam is actually on screen, so
+a client that opens the stream at once shows the desktop while the launcher works. The tray app
+can tell, and reports it; the streaming device asks Apollo.
+
+```
+POST /api/session/game-state  {"state": "starting|running|ended"}   web UI port, tray token
+GET  /gamestate   -> <root status_code="200"><managed>0|1</managed><state>none|starting|running|ended</state></root>
+```
+
+- `managed` is 1 when the running app carries a source marker (`pythia-source` in apps.json, which
+  the tray's Steam catalog writes). The same marker is sent in `/applist` as `<Source>`, so a client
+  knows before launching which entries are games that will be reported on.
+- `state` is what was last reported for the running app. It is forgotten at every launch, so a new
+  launch always starts at `none`. Kept in memory only.
+- `/api/session` carries `app.source` and `app.game_state`, so the reporter can see what Apollo
+  holds and send again after a launch.
+- The tray reports `running` once Steam names the game as its running game and the window in front
+  belongs to a program in the game's install folder, or after 15 seconds of Steam naming it if no
+  such window can be attributed. A game that drops out goes back to `starting` at once and to
+  `ended` after 6 seconds away. It checks twice a second while such a game is the running app.
+
 ### Local API token
 
 Companion apps authenticate without the web UI password: on every start Apollo writes a random token to
