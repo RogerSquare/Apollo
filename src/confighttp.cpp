@@ -1233,6 +1233,7 @@ namespace confighttp {
         {"name", status->app_name},
         {"client_uuid", status->client_uuid},
         {"client_name", status->client_name},
+        {"client_manages_policy", nvhttp::client_manages_policy(status->client_uuid)},
         {"virtual_display", status->virtual_display},
         {"paused", status->paused},
         {"policy", host_settings_to_json(status->policy)},

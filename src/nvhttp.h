@@ -305,4 +305,11 @@ namespace nvhttp {
    * @brief A paired client's stored override (fork). Nullopt for unknown uuids.
    */
   std::optional<host_policy::override_t> device_host_policy(const std::string &uuid);
+
+  /**
+   * @brief Whether a paired client has asked for its own host policy over /hostpolicy since
+   *        Apollo started (fork). Such a client has its own controls for it, so a companion app
+   *        need not offer them when it connects.
+   */
+  bool client_manages_policy(const std::string &uuid);
 }  // namespace nvhttp

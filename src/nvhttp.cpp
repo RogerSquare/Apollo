@@ -7,6 +7,8 @@
 
 // standard includes
 #include <filesystem>
+#include <mutex>
+#include <set>
 #include <string>
 #include <utility>
 #include <string>
@@ -1534,6 +1536,128 @@ namespace nvhttp {
     response->close_connection_after_response = true;
   }
 
+  // Clients that have used /hostpolicy (fork). Kept in memory only: a client that manages its
+  // own policy asks again before every launch.
+  static std::mutex self_managed_mutex;
+  static std::set<std::string> self_managed_clients;
+
+  bool client_manages_policy(const std::string &uuid) {
+    std::lock_guard lg {self_managed_mutex};
+    return self_managed_clients.contains(uuid);
+  }
+
+  /**
+   * @brief Read or change the calling device's own host policy (fork).
+   *
+   * Served on the paired HTTPS port, so the client certificate identifies the device and nothing
+   * but that device's own policy can be read or changed. Without parameters it returns the
+   * effective policy. `display` (stock, primary, exclusive) and `mutedesk` (0, 1) change it: the
+   * change is saved for the device and, when that device is the one streaming, applied at once.
+   *
+   * Reading needs the view or launch permission, changing needs launch.
+   *
+   * @api_examples{/hostpolicy?display=primary&mutedesk=1| GET| null}
+   */
+  void hostpolicy(resp_https_t response, req_https_t request) {
+    print_req<SunshineHTTPS>(request);
+
+    pt::ptree tree;
+    auto g = util::fail_guard([&]() {
+      std::ostringstream data;
+
+      pt::write_xml(data, tree);
+      response->write(data.str());
+      response->close_connection_after_response = true;
+    });
+
+    auto fail = [&](int code, const char *message) {
+      tree.put("root.<xmlattr>.status_code", code);
+      tree.put("root.<xmlattr>.status_message", message);
+    };
+
+    auto named_cert_p = get_verified_cert(request);
+    if (!(named_cert_p->perm & PERM::_allow_view)) {
+      BOOST_LOG(debug) << "Permission HostPolicy denied for [" << named_cert_p->name << "] (" << (uint32_t) named_cert_p->perm << ")";
+      fail(403, "Permission denied");
+      return;
+    }
+
+    auto args = request->parse_query_string();
+    auto display_arg = get_arg(args, "display", "");
+    auto mute_arg = get_arg(args, "mutedesk", "");
+    const std::string uuid = named_cert_p->uuid;
+
+    if (!display_arg.empty() || !mute_arg.empty()) {
+      if (!(named_cert_p->perm & PERM::launch)) {
+        BOOST_LOG(debug) << "Permission HostPolicy change denied for [" << named_cert_p->name << "] (" << (uint32_t) named_cert_p->perm << ")";
+        fail(403, "Permission denied");
+        return;
+      }
+
+      std::optional<host_policy::display_e> display;
+      if (!display_arg.empty()) {
+        display = host_policy::display_from_string(display_arg);
+        if (!display) {
+          fail(400, "display must be one of: stock, primary, exclusive");
+          return;
+        }
+      }
+
+      std::optional<bool> mute;
+      if (mute_arg == "1" || mute_arg == "true") {
+        mute = true;
+      } else if (mute_arg == "0" || mute_arg == "false") {
+        mute = false;
+      } else if (!mute_arg.empty()) {
+        fail(400, "mutedesk must be 0 or 1");
+        return;
+      }
+
+      // Remember it for the device.
+      auto stored = named_cert_p->host_policy;
+      if (display) {
+        stored.display = display;
+      }
+      if (mute) {
+        stored.mute_wavelink = mute;
+      }
+      update_device_host_policy(uuid, stored);
+
+      // Apply it now when this device is the one streaming.
+      if (auto status = proc::proc.host_status(); status && status->client_uuid == uuid) {
+        auto policy = status->policy;
+        if (display) {
+          policy.display = *display;
+        }
+        if (mute) {
+          policy.mute_wavelink = *mute;
+        }
+        proc::proc.set_live_host_policy(policy);
+      }
+
+      BOOST_LOG(info) << "Host policy changed by ["sv << named_cert_p->name << "]: display="sv
+                      << (display ? host_policy::to_string(*display) : "(unchanged)"sv)
+                      << ", mutedesk="sv << (mute ? (*mute ? "1"sv : "0"sv) : "(unchanged)"sv);
+    }
+
+    {
+      std::lock_guard lg {self_managed_mutex};
+      self_managed_clients.insert(uuid);
+    }
+
+    auto effective = effective_host_policy(uuid);
+    bool live = false;
+    if (auto status = proc::proc.host_status(); status && status->client_uuid == uuid) {
+      effective = status->policy;
+      live = true;
+    }
+
+    tree.put("root.display", std::string {host_policy::to_string(effective.display)});
+    tree.put("root.mutedesk", effective.mute_wavelink ? 1 : 0);
+    tree.put("root.live", live ? 1 : 0);
+    tree.put("root.<xmlattr>.status_code", 200);
+  }
+
   void getClipboard(resp_https_t response, req_https_t request) {
     print_req<SunshineHTTPS>(request);
 
@@ -1737,6 +1861,7 @@ namespace nvhttp {
       resume(host_audio, resp, req);
     };
     https_server.resource["^/cancel$"]["GET"] = cancel;
+    https_server.resource["^/hostpolicy$"]["GET"] = hostpolicy;
     https_server.resource["^/actions/clipboard$"]["GET"] = getClipboard;
     https_server.resource["^/actions/clipboard$"]["POST"] = setClipboard;
 
