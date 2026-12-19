@@ -55,6 +55,7 @@ namespace mail {
   MAIL(invalidate_ref_frames);
   MAIL(gamepad_feedback);
   MAIL(hdr);
+  MAIL(bitrate);  // fork: a new video data rate in kbps, asked for while the stream runs
 #undef MAIL
 
 }  // namespace mail

@@ -1979,6 +1979,26 @@ namespace stream {
       return session.device_uuid == uuid;
     }
 
+    int set_bitrate(session_t &session, int client_kbps) {
+      std::int64_t kbps = client_kbps;
+      if (config::video.max_bitrate > 0 && kbps > config::video.max_bitrate) {
+        kbps = config::video.max_bitrate;
+      }
+
+      // The allowances rtsp.cpp makes when a stream starts: room for error correction,
+      // for sound, and for packet overhead.
+      if (config::stream.fec_percentage <= 80) {
+        kbps /= 100.f / (100 - config::stream.fec_percentage);
+      }
+      auto audio_kbps = (session.config.audio.flags[audio::config_t::HIGH_QUALITY] ? 256 : 96) * session.config.audio.channels;
+      kbps -= std::min((std::int64_t) audio_kbps, kbps / 5);
+      kbps -= std::min((std::int64_t) 500, kbps / 10);
+
+      session.config.monitor.bitrate = (int) kbps;
+      session.mail->event<int>(mail::bitrate)->raise((int) kbps);
+      return (int) kbps;
+    }
+
     bool update_device_info(session_t& session, const std::string& name, const crypto::PERM& newPerm) {
       session.permission = newPerm;
       if (!(newPerm & crypto::PERM::_allow_view)) {

@@ -383,6 +383,15 @@ namespace nvenc {
       return false;
     }
 
+    // fork: remember the settings for set_bitrate()
+    live.init_params = init_params;
+    live.enc_config = enc_config;
+    live.init_params.encodeConfig = nullptr;  // set_bitrate() points it at our own copy
+    live.framerate = client_config.framerate;
+    live.custom_vbv = enc_config.rcParams.vbvBufferSize != 0 && get_encoder_cap(NV_ENC_CAPS_SUPPORT_CUSTOM_VBV_BUF_SIZE);
+    live.vbv_percentage_increase = config.vbv_percentage_increase;
+    live.valid = true;
+
     if (async_event_handle) {
       NV_ENC_EVENT_PARAMS event_params = {min_struct_version(NV_ENC_EVENT_PARAMS_VER)};
       event_params.completionEvent = async_event_handle;
@@ -566,6 +575,40 @@ namespace nvenc {
     encoder_state.frame_size_logger.collect_and_log(encoded_frame.data.size() / 1000.);
 
     return encoded_frame;
+  }
+
+  bool nvenc_base::set_bitrate(int kbps) {
+    if (!encoder || !live.valid || kbps <= 0 || live.framerate <= 0) {
+      return false;
+    }
+
+    auto &rc = live.enc_config.rcParams;
+    const auto previous_rate = rc.averageBitRate;
+    const auto previous_vbv = rc.vbvBufferSize;
+
+    // The same sums create_encoder() does
+    rc.averageBitRate = kbps * 1000;
+    if (live.custom_vbv) {
+      rc.vbvBufferSize = kbps * 1000 / live.framerate;
+      if (live.vbv_percentage_increase > 0) {
+        rc.vbvBufferSize += rc.vbvBufferSize * live.vbv_percentage_increase / 100;
+      }
+    }
+
+    NV_ENC_RECONFIGURE_PARAMS params = {min_struct_version(NV_ENC_RECONFIGURE_PARAMS_VER)};
+    params.reInitEncodeParams = live.init_params;
+    params.reInitEncodeParams.encodeConfig = &live.enc_config;
+    params.resetEncoder = 0;
+    params.forceIDR = 0;
+
+    if (nvenc_failed(nvenc->nvEncReconfigureEncoder(encoder, &params))) {
+      BOOST_LOG(warning) << "NvEnc: NvEncReconfigureEncoder() failed: " << last_nvenc_error_string;
+      rc.averageBitRate = previous_rate;
+      rc.vbvBufferSize = previous_vbv;
+      return false;
+    }
+
+    return true;
   }
 
   bool nvenc_base::invalidate_ref_frames(uint64_t first_frame, uint64_t last_frame) {

@@ -213,7 +213,21 @@ namespace video {
     virtual void request_normal_frame() = 0;
 
     virtual void invalidate_ref_frames(int64_t first_frame, int64_t last_frame) = 0;
+
+    /**
+     * @brief Change the data rate while encoding (fork). Encoders that cannot keep the old one.
+     * @param kbps New average data rate in kilobits per second.
+     * @return `true` if the encoder took the new rate.
+     */
+    virtual bool set_bitrate(int kbps) {
+      return false;
+    }
   };
+
+  /**
+   * @brief Whether the encoder in use can change its data rate while a stream runs (fork).
+   */
+  bool live_bitrate_supported();
 
   // encoders
   extern encoder_t software;

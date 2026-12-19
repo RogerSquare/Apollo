@@ -125,6 +125,28 @@ GET /hostpolicy?display=primary&mutedesk=1    same reply after the change. Eithe
   device. A client that wants this asks before every launch (Pythia does).
 - Stock Moonlight clients never call it, so nothing changes for them.
 
+### Changing the video data rate while playing (`/bitrate`, paired HTTPS port)
+
+The streaming protocol fixes the video data rate when a stream starts. A client that sees its
+network struggling can only put up with it or reconnect. The fork lets the streaming device ask
+for a different rate for its own stream, and the encoder changes without a key frame, so the
+picture carries on.
+
+```
+GET /bitrate           -> <root status_code="200"><live>0|1</live><asked>0</asked><encoder>KBPS</encoder></root>
+GET /bitrate?kbps=N    -> the same, after asking for N
+```
+
+- `N` is what the client would have asked for at launch. Apollo makes the same allowances it makes
+  then (error correction, sound, packet overhead, and `max_bitrate` if set), and `encoder` is the
+  rate the encoder was given. Anything under 1000 is raised to 1000.
+- `live` is 1 only with the NVENC encoder, which can be reconfigured in place. With any other
+  encoder the call changes nothing and reports `live` 0, so a client can tell and stop asking.
+- The change lands on the next frame and is logged at info level. `/api/session` reports the new
+  rate as `bitrate_kbps`.
+- Needs the view permission and a running stream from the asking device (404 without one).
+- Stock Moonlight clients never call it.
+
 ### Is the game up yet (`/gamestate`, paired HTTPS port)
 
 Apollo cannot tell when a game started through a launcher such as Steam is actually on screen, so

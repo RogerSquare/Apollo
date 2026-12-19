@@ -68,6 +68,12 @@ namespace stream {
     info_t snapshot(const session_t &session);
     bool uuid_match(const session_t& session, const std::string_view& uuid);
     bool update_device_info(session_t& session, const std::string& name, const crypto::PERM& newPerm);
+    /**
+     * @brief Ask a running session's encoder for a new video data rate (fork).
+     * @param client_kbps The rate the client wants for the whole stream, as it would give at launch.
+     * @return The rate handed to the encoder in kbps, after the same allowances a launch makes.
+     */
+    int set_bitrate(session_t &session, int client_kbps);
     int start(session_t &session, const std::string &addr_string);
     void stop(session_t &session);
     void graceful_stop(session_t& session);

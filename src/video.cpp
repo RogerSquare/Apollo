@@ -414,6 +414,10 @@ namespace video {
       }
     }
 
+    bool set_bitrate(int kbps) override {
+      return device && device->nvenc && device->nvenc->set_bitrate(kbps);
+    }
+
     nvenc::nvenc_encoded_frame encode_frame(uint64_t frame_index) {
       if (!device || !device->nvenc) {
         return {};
@@ -1869,6 +1873,11 @@ namespace video {
     return session;
   }
 
+  bool live_bitrate_supported() {
+    // Only the encoder that talks to NVENC itself can change rate without starting over.
+    return chosen_encoder && dynamic_cast<const encoder_platform_formats_nvenc *>(chosen_encoder->platform_formats.get());
+  }
+
   std::unique_ptr<nvenc_encode_session_t> make_nvenc_encode_session(const config_t &client_config, std::unique_ptr<platf::nvenc_encode_device_t> encode_device) {
     if (!encode_device->init_encoder(client_config, encode_device->colorspace)) {
       return nullptr;
@@ -1935,6 +1944,7 @@ namespace video {
     auto packets = mail::man->queue<packet_t>(mail::video_packets);
     auto idr_events = mail->event<bool>(mail::idr);
     auto invalidate_ref_frames_events = mail->event<std::pair<int64_t, int64_t>>(mail::invalidate_ref_frames);
+    auto bitrate_events = mail->event<int>(mail::bitrate);  // fork
 
     {
       // Load a dummy image into the AVFrame to ensure we have something to encode
@@ -1994,6 +2004,17 @@ namespace video {
 
       if (requested_idr_frame) {
         session->request_idr_frame();
+      }
+
+      // fork: the client asked for a different data rate (GET /bitrate)
+      if (bitrate_events->peek()) {
+        if (auto kbps = bitrate_events->pop(0ms)) {
+          if (session->set_bitrate(*kbps)) {
+            BOOST_LOG(info) << "Video data rate changed to "sv << *kbps << " kbps while streaming"sv;
+          } else {
+            BOOST_LOG(warning) << "Video data rate could not be changed to "sv << *kbps << " kbps; the encoder keeps its rate"sv;
+          }
+        }
       }
 
       std::optional<std::chrono::steady_clock::time_point> frame_timestamp;
