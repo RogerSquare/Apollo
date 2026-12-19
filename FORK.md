@@ -122,7 +122,7 @@ GET /hostpolicy?display=primary&mutedesk=1    same reply after the change. Eithe
   Bad values give 400.
 - Any call marks the device as managing its own policy until Apollo restarts. `/api/session` reports
   it as `app.client_manages_policy`, and the tray app then leaves its connect flyout closed for that
-  device. A client that wants this asks before every launch (Playhouse does).
+  device. A client that wants this asks before every launch (Pythia does).
 - Stock Moonlight clients never call it, so nothing changes for them.
 
 ### Local API token
@@ -169,7 +169,7 @@ Installed copies add themselves to HKCU Run on first start; builds under `bin\` 
 ### Steam catalog
 
 With "Show Steam games in Apollo" on, the tray keeps Apollo's app list in step with the installed
-Steam library, so Moonlight clients (and Playhouse on the Vision Pro) list the games without anyone
+Steam library, so Moonlight clients (and Pythia on the Vision Pro) list the games without anyone
 adding them by hand. It lives in the tray, not in Apollo, because Steam's state is per user and
 Apollo runs as SYSTEM.
 
@@ -177,8 +177,8 @@ Apollo runs as SYSTEM.
   fully installed (`StateFlags` bit 4). Runtimes, redistributables and dedicated servers are left
   out (`SteamLibrary.IsTool`). Other software Steam sells (Wallpaper Engine) is not told apart.
 - **The app each game gets**: empty `cmd`, `detached: ["steam://rungameid/<id>"]`, an undo command
-  that runs `close-steam-game.ps1 -AppId <id>`, and three extra keys: `playhouse-source`
-  (`steam:<id>`), `playhouse-library`, `playhouse-template`. Only apps with `playhouse-source` are
+  that runs `close-steam-game.ps1 -AppId <id>`, and three extra keys: `pythia-source`
+  (`steam:<id>`), `pythia-library`, `pythia-template`. Only apps with `pythia-source` are
   ever changed or removed; hand-made apps are left alone, and a game whose name matches one is skipped.
 - **Covers**: Steam's cached portrait capsule (`appcache\librarycache\<id>\...`) converted to PNG in
   `%LOCALAPPDATA%\ApolloTray\covers`, because Apollo only serves PNG.

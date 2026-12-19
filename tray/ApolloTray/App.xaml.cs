@@ -116,7 +116,7 @@ public partial class App : Application
                 if (next.App == null && DateTime.UtcNow >= _nextCatalogSync) _ = SyncCatalogAsync();
             }
             _flyout.SetStatus(next);
-            // A device with its own controls (Playhouse) does not need ours popping up on its screen.
+            // A device with its own controls (Pythia) does not need ours popping up on its screen.
             if (connected && ShowOnConnect && next.App?.ClientManagesPolicy == true)
                 Log.Info($"{next.Stream?.Name} manages its own monitor and audio settings: not showing the flyout");
             if (connected && ShowOnConnect && next.App?.ClientManagesPolicy != true)

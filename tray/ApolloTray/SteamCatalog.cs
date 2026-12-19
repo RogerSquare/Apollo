@@ -17,7 +17,7 @@ public sealed record CatalogPlan(IReadOnlyList<JsonObject> Add, IReadOnlyList<Js
 
 /// <summary>
 /// Keeps Apollo's app list in step with the installed Steam library, so any Moonlight client sees
-/// the games without adding them by hand. Apps this class creates carry a "playhouse-source" key;
+/// the games without adding them by hand. Apps this class creates carry a "pythia-source" key;
 /// apps without it are never touched.
 ///
 /// Apollo ends the running session whenever its app list is saved, so nothing is written while
@@ -25,10 +25,14 @@ public sealed record CatalogPlan(IReadOnlyList<JsonObject> Add, IReadOnlyList<Js
 /// </summary>
 public sealed class SteamCatalog
 {
-    public const string SourceKey = "playhouse-source";   // "steam:<appid>"
-    const string LibraryKey = "playhouse-library";        // library folder the game was found in
-    const string TemplateKey = "playhouse-template";      // bump to rewrite existing entries
-    const int Template = 1;
+    public const string SourceKey = "pythia-source";      // "steam:<appid>"
+    const string LibraryKey = "pythia-library";           // library folder the game was found in
+    const string TemplateKey = "pythia-template";         // bump to rewrite existing entries
+    const int Template = 2;
+    // Template 1 wrote these keys under the app's working name. Still recognised, so entries made
+    // then are rewritten in place (same uuid) instead of being added a second time.
+    const string LegacySourceKey = "playhouse-source";
+    const string LegacyLibraryKey = "playhouse-library";
     const string SettingsKey = @"Software\ApolloTray";
     const string DefaultCloseScript = @"C:\Program Files\Apollo\scripts\close-steam-game.ps1";
 
@@ -102,7 +106,7 @@ public sealed class SteamCatalog
             if (wanted.Contains(id)) continue;
             var name = app["name"]?.GetValue<string>() ?? $"Steam app {id}";
             // A game on a drive that is unplugged right now is not uninstalled.
-            var library = app[LibraryKey]?.GetValue<string>();
+            var library = (app[LibraryKey] ?? app[LegacyLibraryKey])?.GetValue<string>();
             if (enabled && library != null && !Directory.Exists(Path.Combine(library, "steamapps")))
             {
                 skipped.Add($"{name}: its library {library} is not available, keeping it");
@@ -146,7 +150,7 @@ public sealed class SteamCatalog
 
     static int? SteamIdOf(JsonObject app)
     {
-        var source = app[SourceKey]?.GetValue<string>();
+        var source = (app[SourceKey] ?? app[LegacySourceKey])?.GetValue<string>();
         return source != null && source.StartsWith("steam:", StringComparison.Ordinal) && int.TryParse(source.AsSpan(6), out var id) ? id : null;
     }
 
