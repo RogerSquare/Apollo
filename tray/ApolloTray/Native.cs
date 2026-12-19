@@ -84,6 +84,37 @@ static class Native
     [DllImport("user32.dll")]
     public static extern bool SetForegroundWindow(IntPtr hWnd);
 
+    // ---- which program is in front -----------------------------------------------------------
+
+    [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint processId);
+    [DllImport("kernel32.dll")] static extern IntPtr OpenProcess(uint access, bool inherit, uint processId);
+    [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr handle);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern bool QueryFullProcessImageName(IntPtr process, uint flags, System.Text.StringBuilder name, ref uint size);
+
+    /// <summary>
+    /// Full path of the program that owns the window in front, or null when there is none or it
+    /// cannot be read (a protected process).
+    /// </summary>
+    public static string? ForegroundExe()
+    {
+        var hwnd = GetForegroundWindow();
+        if (hwnd == IntPtr.Zero) return null;
+        GetWindowThreadProcessId(hwnd, out var pid);
+        if (pid == 0) return null;
+        const uint QueryLimitedInformation = 0x1000;
+        var process = OpenProcess(QueryLimitedInformation, false, pid);
+        if (process == IntPtr.Zero) return null;
+        try
+        {
+            var name = new System.Text.StringBuilder(1024);
+            uint size = (uint)name.Capacity;
+            return QueryFullProcessImageName(process, 0, name, ref size) ? name.ToString(0, (int)size) : null;
+        }
+        finally { CloseHandle(process); }
+    }
+
     // ---- per-monitor placement (pixels), for showing the flyout on the streamed display ------
 
     [StructLayout(LayoutKind.Sequential)]

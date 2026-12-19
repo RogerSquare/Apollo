@@ -81,6 +81,7 @@ namespace proc {
     std::string idx;
     std::string uuid;
     std::string name;
+    std::string source;  ///< Fork: who made the entry, like "steam:3314790" from the tray app. Empty for entries made by hand.
     std::string cmd;
     std::string working_dir;
     std::string output;
@@ -160,6 +161,7 @@ namespace proc {
       std::string client_uuid;  ///< Client that launched (or last resumed) the app.
       std::string client_name;
       std::string app_name;
+      std::string app_source;  ///< The running app's source marker, empty for entries made by hand.
       bool virtual_display;
       bool paused;  ///< No client connected; topology changes are reverted until resume.
       host_policy::settings_t policy;  ///< What the session wants (live toggles included).

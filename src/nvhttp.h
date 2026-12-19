@@ -312,4 +312,17 @@ namespace nvhttp {
    *        need not offer them when it connects.
    */
   bool client_manages_policy(const std::string &uuid);
+
+  /**
+   * @brief Record whether the game behind the running app is up (fork): starting, running or
+   *        ended. Reported by a companion app that can see it; read by the streaming device over
+   *        /gamestate.
+   * @return False when nothing runs.
+   */
+  bool set_game_state(const std::string &state);
+
+  /**
+   * @return The state last reported for the running app, or "none".
+   */
+  std::string game_state();
 }  // namespace nvhttp

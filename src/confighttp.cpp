@@ -1231,6 +1231,8 @@ namespace confighttp {
     if (auto status = proc::proc.host_status()) {
       app = {
         {"name", status->app_name},
+        {"source", status->app_source},
+        {"game_state", nvhttp::game_state()},
         {"client_uuid", status->client_uuid},
         {"client_name", status->client_name},
         {"client_manages_policy", nvhttp::client_manages_policy(status->client_uuid)},
@@ -1267,6 +1269,47 @@ namespace confighttp {
     }
 
     send_response(response, session_json());
+  }
+
+  /**
+   * @brief Report whether the game behind the running app is up (fork).
+   *
+   * For a companion app that can see what Apollo cannot, such as the tray app reading which game
+   * Steam is running. The streaming device reads it over /gamestate on the paired port.
+   *
+   * @code{.json}
+   * { "state": "starting|running|ended" }
+   * @endcode
+   *
+   * @api_examples{/api/session/game-state| POST| {"state":"running"}}
+   */
+  void updateSessionGameState(resp_https_t response, req_https_t request) {
+    if (!validateContentType(response, request, "application/json") || !authenticate(response, request)) {
+      return;
+    }
+
+    print_req(request);
+
+    std::stringstream ss;
+    ss << request->content.rdbuf();
+    try {
+      nlohmann::json input_tree = nlohmann::json::parse(ss.str());
+      auto state = input_tree.value("state", std::string {});
+      if (state != "starting" && state != "running" && state != "ended") {
+        bad_request(response, request, "state must be one of: starting, running, ended");
+        return;
+      }
+
+      nlohmann::json output_tree;
+      output_tree["status"] = nvhttp::set_game_state(state);
+      if (!output_tree["status"].get<bool>()) {
+        output_tree["error"] = "Nothing is streaming";
+      }
+      send_response(response, output_tree);
+    } catch (std::exception &e) {
+      BOOST_LOG(warning) << "UpdateSessionGameState: "sv << e.what();
+      bad_request(response, request, e.what());
+    }
   }
 
   /**
@@ -1972,6 +2015,7 @@ namespace confighttp {
     server.resource["^/api/host-policy$"]["POST"] = saveHostPolicy;
     server.resource["^/api/session$"]["GET"] = getSession;
     server.resource["^/api/session/host-policy$"]["POST"] = updateSessionHostPolicy;
+    server.resource["^/api/session/game-state$"]["POST"] = updateSessionGameState;
     server.resource["^/api/clients/unpair$"]["POST"] = unpair;
     server.resource["^/api/clients/disconnect$"]["POST"] = disconnect;
     server.resource["^/api/covers/upload$"]["POST"] = uploadCover;

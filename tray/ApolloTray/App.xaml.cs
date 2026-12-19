@@ -24,6 +24,10 @@ public partial class App : Application
     readonly GameMediaPause _gameMedia = new();
     readonly SteamCatalog _catalog = new();
     readonly SteamExitWatch _exitWatch = new();
+    readonly GameStateReporter _gameState = new();
+    DispatcherTimer _gameStateFast = null!;
+    Dictionary<int, string> _installDirs = new();
+    string? _gameStateSent;
     DateTime _nextCatalogSync = DateTime.MinValue;
     bool _syncingCatalog;
     bool _polling;
@@ -83,6 +87,12 @@ public partial class App : Application
             _gameMedia.Check();
             _ = PollAsync();
         }, Dispatcher);
+        // While a game we report on is the running app, check twice a second, so the device shows
+        // it as soon as it is up and hides the desktop as soon as it is gone.
+        _gameStateFast = new DispatcherTimer(TimeSpan.FromMilliseconds(500), DispatcherPriority.Background, (_, _) =>
+        {
+            if (_gameState.Watching) ReportGameState(_status, fresh: false);
+        }, Dispatcher);
         UpdateTray();
         _ = PollAsync();
 
@@ -107,6 +117,7 @@ public partial class App : Application
             if (next.Reachable) _touch.Sync(next);
             if (next.Reachable)
             {
+                ReportGameState(next, fresh: true);
                 if (_exitWatch.ShouldEnd(next, SteamLibrary.RunningAppId(), _catalog.ManagedByName))
                 {
                     Log.Info($"The Steam game behind \"{next.App?.Name}\" exited: ending the stream");
@@ -128,6 +139,31 @@ public partial class App : Application
             UpdateTray();
         }
         finally { _polling = false; }
+    }
+
+    /// <summary>
+    /// Tells Apollo whether the Steam game behind the running app is up yet, whenever that differs
+    /// from what Apollo holds. A device such as Pythia keeps the desktop out of sight until then.
+    /// </summary>
+    void ReportGameState(ApolloStatus status, bool fresh)
+    {
+        if (status.App == null) { _gameStateSent = null; return; }
+        var state = _gameState.Desired(status, SteamLibrary.RunningAppId(), _catalog.ManagedByName, InstallDirOf, Native.ForegroundExe(), DateTime.UtcNow);
+        if (state == null) return;
+        // A fresh status says what Apollo holds, and Apollo forgets it at every launch, so that is
+        // what to compare with. Between polls the status is up to two seconds old: then only send
+        // when our own answer has changed.
+        var held = fresh ? status.App.GameState : _gameStateSent;
+        _gameStateSent = state;
+        if (state == held) return;
+        Log.Info($"\"{status.App.Name}\": game is {state}");
+        _ = _api.SetGameStateAsync(state);
+    }
+
+    string? InstallDirOf(int appId)
+    {
+        if (!_installDirs.ContainsKey(appId)) _installDirs = GameStateReporter.InstallDirs();
+        return _installDirs.TryGetValue(appId, out var dir) ? dir : null;
     }
 
     /// <summary>

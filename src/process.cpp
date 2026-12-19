@@ -170,6 +170,7 @@ namespace proc {
     _app_id = input_only_app_id;
     _app_name = "Remote Input";
     _app.uuid = REMOTE_INPUT_UUID;
+    _app.source.clear();
     _app.terminate_on_pause = true;
     allow_client_commands = false;
     placebo = true;
@@ -650,6 +651,7 @@ namespace proc {
         _host_client_uuid,
         _host_client_name,
         _app_name,
+        _app.source,
         this->virtual_display,
         _host_display_paused,
         _live_policy,
@@ -1493,6 +1495,9 @@ namespace proc {
           ctx.allow_client_commands = app_node.value("allow-client-commands", true);
           ctx.terminate_on_pause = app_node.value("terminate-on-pause", false);
           ctx.gamepad = app_node.value("gamepad", "");
+          // Fork: the tray app marks the entries it makes. "playhouse-source" is the same marker
+          // from before the client app was renamed.
+          ctx.source = app_node.value("pythia-source", app_node.value("playhouse-source", ""));
 
           // Calculate a unique application id.
           auto possible_ids = calculate_app_id(name, ctx.image_path, i++);
