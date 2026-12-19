@@ -33,7 +33,8 @@ static class SteamReport
                     ["appId"] = g.AppId,
                     ["name"] = g.Name,
                     ["library"] = g.Library,
-                    ["hasCover"] = SteamLibrary.CoverSource(steam, g.AppId) != null,
+                    ["shortcut"] = g.Shortcut != null,
+                    ["hasCover"] = (g.Shortcut != null ? SteamLibrary.ShortcutCoverSource(g.Shortcut) : SteamLibrary.CoverSource(steam, g.AppId)) != null,
                 }).ToArray());
             }
 
