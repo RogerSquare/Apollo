@@ -1634,6 +1634,50 @@ namespace nvhttp {
    *
    * @api_examples{/hostpolicy?display=primary&mutedesk=1| GET| null}
    */
+  // fork: a paired client changes the video data rate of its own stream while it plays.
+  // GET /bitrate           reports the rate in use
+  // GET /bitrate?kbps=N    asks for N (what the client would have asked for at launch)
+  void bitrate(resp_https_t response, req_https_t request) {
+    print_req<SunshineHTTPS>(request);
+
+    pt::ptree tree;
+    auto g = util::fail_guard([&]() {
+      std::ostringstream data;
+
+      pt::write_xml(data, tree);
+      response->write(data.str());
+      response->close_connection_after_response = true;
+    });
+
+    auto named_cert_p = get_verified_cert(request);
+    if (!(named_cert_p->perm & PERM::_allow_view)) {
+      tree.put("root.<xmlattr>.status_code", 403);
+      tree.put("root.<xmlattr>.status_message", "Permission denied");
+      return;
+    }
+
+    auto session = rtsp_stream::find_session(named_cert_p->uuid);
+    if (!session) {
+      tree.put("root.<xmlattr>.status_code", 404);
+      tree.put("root.<xmlattr>.status_message", "This client has no stream running");
+      return;
+    }
+
+    const bool live = video::live_bitrate_supported();
+    auto args = request->parse_query_string();
+    int asked = (int) util::from_view(get_arg(args, "kbps", "0"));
+    if (asked > 0 && live) {
+      // Nothing useful is below this, and a slip of a digit should not black the picture out
+      asked = std::max(asked, 1000);
+      stream::session::set_bitrate(*session, asked);
+    }
+
+    tree.put("root.live", live ? 1 : 0);
+    tree.put("root.asked", asked);
+    tree.put("root.encoder", stream::session::snapshot(*session).bitrate_kbps);
+    tree.put("root.<xmlattr>.status_code", 200);
+  }
+
   void hostpolicy(resp_https_t response, req_https_t request) {
     print_req<SunshineHTTPS>(request);
 
@@ -1939,6 +1983,7 @@ namespace nvhttp {
     https_server.resource["^/cancel$"]["GET"] = cancel;
     https_server.resource["^/hostpolicy$"]["GET"] = hostpolicy;
     https_server.resource["^/gamestate$"]["GET"] = gamestate;
+    https_server.resource["^/bitrate$"]["GET"] = bitrate;
     https_server.resource["^/actions/clipboard$"]["GET"] = getClipboard;
     https_server.resource["^/actions/clipboard$"]["POST"] = setClipboard;
 

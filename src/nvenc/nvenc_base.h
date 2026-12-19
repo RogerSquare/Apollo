@@ -69,6 +69,15 @@ namespace nvenc {
      */
     bool invalidate_ref_frames(uint64_t first_frame, uint64_t last_frame);
 
+    /**
+     * @brief Change the data rate of a running encoder (fork).
+     * @details Keeps the reference frames, so no key frame is needed and the picture does not break.
+     *          Call it between frames on the thread that encodes.
+     * @param kbps New average data rate in kilobits per second.
+     * @return `true` if the encoder took the new rate, `false` if it kept the old one.
+     */
+    bool set_bitrate(int kbps);
+
   protected:
     /**
      * @brief Required. Used for loading NvEnc library and setting `nvenc` variable with `NvEncodeAPICreateInstance()`.
@@ -143,6 +152,16 @@ namespace nvenc {
   private:
     NV_ENC_OUTPUT_PTR output_bitstream = nullptr;
     uint32_t minimum_api_version = 0;
+
+    // fork: what the encoder was created with, kept so set_bitrate() can hand it back changed
+    struct {
+      bool valid = false;
+      NV_ENC_INITIALIZE_PARAMS init_params = {};
+      NV_ENC_CONFIG enc_config = {};
+      int framerate = 0;
+      bool custom_vbv = false;
+      int vbv_percentage_increase = 0;
+    } live;
 
     struct {
       uint64_t last_encoded_frame_index = 0;
