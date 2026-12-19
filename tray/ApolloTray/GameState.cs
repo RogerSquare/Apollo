@@ -15,10 +15,11 @@ namespace ApolloTray;
 /// it has stayed away for <see cref="GoneForGood"/>: a game restarting itself (launcher, then the
 /// real program) is away for a moment, and the desktop shows in between either way.
 ///
-/// "Running" means Steam reports the game as its running game and either the window in front
-/// belongs to a program in the game's install folder, or Steam has reported it for
+/// "Running" means Steam reports the game as its running game and either a program in the game's
+/// install folder has a window on screen, or Steam has reported it for
 /// <see cref="GiveUpWaitingForWindow"/> (a game whose window cannot be attributed, such as one
-/// started through a second launcher, must not hold the cover up for good).
+/// started through a second launcher, must not hold the cover up for good). The window need not
+/// be the one in front: Windows does not always hand focus to a game started from the background.
 /// </summary>
 public sealed class GameStateReporter
 {
@@ -39,10 +40,10 @@ public sealed class GameStateReporter
     /// The state Apollo should hold for the running app, or null when there is nothing to report
     /// (no app, an app we do not manage, or an Apollo without the feature).
     /// </summary>
-    /// <param name="foregroundExe">Full path of the program whose window is in front, or null.</param>
     /// <param name="installDirOf">Install folder of a Steam game by app id, or null when unknown.</param>
+    /// <param name="hasWindowFrom">Whether a program installed under the given folder has a window on screen.</param>
     public string? Desired(ApolloStatus status, int runningAppId, IReadOnlyDictionary<string, int> managedByName,
-        Func<int, string?> installDirOf, string? foregroundExe, DateTime now)
+        Func<int, string?> installDirOf, Func<string, bool> hasWindowFrom, DateTime now)
     {
         var name = status.App?.Name;
         if (name != _app)
@@ -60,7 +61,7 @@ public sealed class GameStateReporter
         {
             _goneSince = null;
             _steamRunningSince ??= now;
-            if (_wasRunning || InFront(foregroundExe) || now - _steamRunningSince >= GiveUpWaitingForWindow)
+            if (_wasRunning || (_installDir != null && hasWindowFrom(_installDir)) || now - _steamRunningSince >= GiveUpWaitingForWindow)
                 _wasRunning = true;
             return _wasRunning ? "running" : "starting";
         }
@@ -70,10 +71,6 @@ public sealed class GameStateReporter
         _goneSince ??= now;
         return now - _goneSince >= GoneForGood ? "ended" : "starting";
     }
-
-    bool InFront(string? foregroundExe) =>
-        _installDir != null && foregroundExe != null &&
-        foregroundExe.StartsWith(_installDir.TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>Install folders of the installed Steam games, by app id.</summary>
     public static Dictionary<int, string> InstallDirs()

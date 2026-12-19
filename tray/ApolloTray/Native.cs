@@ -84,8 +84,12 @@ static class Native
     [DllImport("user32.dll")]
     public static extern bool SetForegroundWindow(IntPtr hWnd);
 
-    // ---- which program is in front -----------------------------------------------------------
+    // ---- which programs have a window up -----------------------------------------------------
 
+    delegate bool EnumWindowsProc(IntPtr hwnd, IntPtr data);
+    [DllImport("user32.dll")] static extern bool EnumWindows(EnumWindowsProc proc, IntPtr data);
+    [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr hwnd);
+    [DllImport("user32.dll")] static extern bool IsIconic(IntPtr hwnd);
     [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint processId);
     [DllImport("kernel32.dll")] static extern IntPtr OpenProcess(uint access, bool inherit, uint processId);
@@ -102,7 +106,34 @@ static class Native
         var hwnd = GetForegroundWindow();
         if (hwnd == IntPtr.Zero) return null;
         GetWindowThreadProcessId(hwnd, out var pid);
-        if (pid == 0) return null;
+        return pid == 0 ? null : ExeOf(pid);
+    }
+
+    /// <summary>
+    /// Whether a program installed under <paramref name="folder"/> has a window on screen: visible,
+    /// not minimised and at least 320 x 200, in front or not. Small helper windows do not count.
+    /// </summary>
+    public static bool HasWindowFrom(string folder)
+    {
+        var prefix = folder.TrimEnd('\\') + "\\";
+        var exeOfPid = new System.Collections.Generic.Dictionary<uint, string?>();
+        bool found = false;
+        EnumWindows((hwnd, _) =>
+        {
+            if (!IsWindowVisible(hwnd) || IsIconic(hwnd)) return true;
+            if (!GetWindowRect(hwnd, out var r) || r.Right - r.Left < 320 || r.Bottom - r.Top < 200) return true;
+            GetWindowThreadProcessId(hwnd, out var pid);
+            if (pid == 0) return true;
+            if (!exeOfPid.TryGetValue(pid, out var exe)) exeOfPid[pid] = exe = ExeOf(pid);
+            if (exe == null || !exe.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) return true;
+            found = true;
+            return false; // stop
+        }, IntPtr.Zero);
+        return found;
+    }
+
+    static string? ExeOf(uint pid)
+    {
         const uint QueryLimitedInformation = 0x1000;
         var process = OpenProcess(QueryLimitedInformation, false, pid);
         if (process == IntPtr.Zero) return null;

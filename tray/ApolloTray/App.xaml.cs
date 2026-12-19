@@ -148,7 +148,7 @@ public partial class App : Application
     void ReportGameState(ApolloStatus status, bool fresh)
     {
         if (status.App == null) { _gameStateSent = null; return; }
-        var state = _gameState.Desired(status, SteamLibrary.RunningAppId(), _catalog.ManagedByName, InstallDirOf, Native.ForegroundExe(), DateTime.UtcNow);
+        var state = _gameState.Desired(status, SteamLibrary.RunningAppId(), _catalog.ManagedByName, InstallDirOf, Native.HasWindowFrom, DateTime.UtcNow);
         if (state == null) return;
         // A fresh status says what Apollo holds, and Apollo forgets it at every launch, so that is
         // what to compare with. Between polls the status is up to two seconds old: then only send
