@@ -4,6 +4,7 @@ using System.Net;
 using System.Net.Http;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Threading.Tasks;
 
 namespace ApolloTray;
@@ -105,6 +106,30 @@ public sealed class ApolloApi : IDisposable
 
     /// <summary>End the stream: closes the running app, which also restores the desk.</summary>
     public Task<bool> EndStreamAsync() => PostOkAsync("api/apps/close", new { });
+
+    /// <summary>Apollo's app list as it is stored in apps.json, or null when Apollo can't be reached.</summary>
+    public async Task<JsonArray?> GetAppsAsync()
+    {
+        try
+        {
+            using var doc = await SendAsync(HttpMethod.Get, "api/apps", null);
+            if (doc == null || !doc.RootElement.TryGetProperty("apps", out var apps) || apps.ValueKind != JsonValueKind.Array) return null;
+            return JsonNode.Parse(apps.GetRawText()) as JsonArray;
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or JsonException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Adds an app (empty uuid) or replaces the one with the same uuid. Apollo reloads its app list
+    /// on every save, which ends a running session: only call this while nothing is running.
+    /// </summary>
+    public Task<bool> SaveAppAsync(JsonObject app) => PostOkAsync("api/apps", app);
+
+    /// <summary>Removes an app. Ends a running session, like <see cref="SaveAppAsync"/>.</summary>
+    public Task<bool> DeleteAppAsync(string uuid) => PostOkAsync("api/apps/delete", new { uuid });
 
     async Task<bool> PostOkAsync(string path, object body)
     {

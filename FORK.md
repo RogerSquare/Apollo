@@ -130,6 +130,7 @@ right-click a native menu. Talks to Apollo only through the local token API abov
 - **Pause media when a game starts** (menu toggle, default on): when Steam's `RunningAppID` changes to
   a game, everything playing in Windows' media controls (a browser video, Spotify) is paused. Works
   streaming or not. `--pause-media` runs the pause once and exits (testing).
+- **Show Steam games in Apollo** (menu toggle, default off): see "Steam catalog" below.
 - Menu: the same toggles, Disconnect, Open Apollo settings, Start with Windows, Quit.
 - Log: `%LOCALAPPDATA%\ApolloTray\apollotray.log`. Re-launching the exe opens the flyout; `--menu` opens the menu.
 
@@ -140,6 +141,34 @@ dotnet publish tray/ApolloTray -c Release -r win-x64 --self-contained false -o "
 ```
 
 Installed copies add themselves to HKCU Run on first start; builds under `bin\` never do.
+
+### Steam catalog
+
+With "Show Steam games in Apollo" on, the tray keeps Apollo's app list in step with the installed
+Steam library, so Moonlight clients (and Playhouse on the Vision Pro) list the games without anyone
+adding them by hand. It lives in the tray, not in Apollo, because Steam's state is per user and
+Apollo runs as SYSTEM.
+
+- **What is scanned**: every `appmanifest_*.acf` in each library from `libraryfolders.vdf` that is
+  fully installed (`StateFlags` bit 4). Runtimes, redistributables and dedicated servers are left
+  out (`SteamLibrary.IsTool`). Other software Steam sells (Wallpaper Engine) is not told apart.
+- **The app each game gets**: empty `cmd`, `detached: ["steam://rungameid/<id>"]`, an undo command
+  that runs `close-steam-game.ps1 -AppId <id>`, and three extra keys: `playhouse-source`
+  (`steam:<id>`), `playhouse-library`, `playhouse-template`. Only apps with `playhouse-source` are
+  ever changed or removed; hand-made apps are left alone, and a game whose name matches one is skipped.
+- **Covers**: Steam's cached portrait capsule (`appcache\librarycache\<id>\...`) converted to PNG in
+  `%LOCALAPPDATA%\ApolloTray\covers`, because Apollo only serves PNG.
+- **When it writes**: only while nothing is running. Apollo reloads its app list on every save and
+  that ends the running session, so the sync waits for an idle poll (start-up, then every 5 minutes,
+  and right after the setting changes).
+- **A game on an unplugged drive** is kept, not removed. Turning the setting off removes every
+  entry the tray created.
+- **Game exit**: Apollo cannot see a Steam game exit (it only started the URL handler). While one of
+  these apps is running the tray watches `RunningAppID`; once Steam has reported the game and then
+  nothing for about 8 seconds, it ends the stream (`POST /api/apps/close`).
+- **Testing**: `ApolloTray.exe --scan-steam` and `--plan-steam` write
+  `%LOCALAPPDATA%\ApolloTray\steam-report.json` (the games found; with `--plan`, also what would be
+  added, updated or removed) and exit. Neither writes to Apollo.
 
 ### Touch mode
 

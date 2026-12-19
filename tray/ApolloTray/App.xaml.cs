@@ -22,6 +22,10 @@ public partial class App : Application
     ApolloStatus _status = ApolloStatus.Offline;
     TouchMode _touch = null!;
     readonly GameMediaPause _gameMedia = new();
+    readonly SteamCatalog _catalog = new();
+    readonly SteamExitWatch _exitWatch = new();
+    DateTime _nextCatalogSync = DateTime.MinValue;
+    bool _syncingCatalog;
     bool _polling;
 
     const string ShowEvent = @"Local\ApolloTray.Show";
@@ -37,6 +41,14 @@ public partial class App : Application
         if (Array.IndexOf(e.Args, "--pause-media") >= 0)
         {
             GameMediaPause.PauseAllAsync().ContinueWith(_ => Dispatcher.Invoke(Shutdown));
+            return;
+        }
+        // Hidden: --scan-steam lists the installed Steam games; --plan-steam also compares them
+        // with Apollo's app list. Both only read, write a report next to the log, and exit (testing).
+        var planSteam = Array.IndexOf(e.Args, "--plan-steam") >= 0;
+        if (planSteam || Array.IndexOf(e.Args, "--scan-steam") >= 0)
+        {
+            SteamReport.RunAsync(planSteam).ContinueWith(_ => Dispatcher.Invoke(Shutdown));
             return;
         }
         _single = new Mutex(true, @"Local\ApolloTray.SingleInstance", out var first);
@@ -93,6 +105,16 @@ public partial class App : Application
             _status = next;
             // Before showing the flyout, so it opens already at the device's scale.
             if (next.Reachable) _touch.Sync(next);
+            if (next.Reachable)
+            {
+                if (_exitWatch.ShouldEnd(next, SteamLibrary.RunningAppId(), _catalog.ManagedByName))
+                {
+                    Log.Info($"The Steam game behind \"{next.App?.Name}\" exited: ending the stream");
+                    _ = _api.EndStreamAsync();
+                }
+                // Apollo ends a running session when its app list is saved, so only sync when idle.
+                if (next.App == null && DateTime.UtcNow >= _nextCatalogSync) _ = SyncCatalogAsync();
+            }
             _flyout.SetStatus(next);
             if (connected && ShowOnConnect)
             {
@@ -103,6 +125,32 @@ public partial class App : Application
             UpdateTray();
         }
         finally { _polling = false; }
+    }
+
+    /// <summary>
+    /// Brings Apollo's app list in step with the Steam library (or removes our entries when the
+    /// setting is off). Runs at start, every few minutes and after the setting changes, and only
+    /// while nothing is streaming.
+    /// </summary>
+    async Task SyncCatalogAsync()
+    {
+        if (_syncingCatalog) return;
+        _syncingCatalog = true;
+        _nextCatalogSync = DateTime.UtcNow.AddMinutes(5);
+        try
+        {
+            var enabled = SteamCatalog.Enabled;
+            var plan = await Task.Run(() => _catalog.PlanAsync(_api, enabled));
+            if (plan == null || plan.IsEmpty) return;
+            Log.Info($"Steam catalog: {plan.Summary}");
+            foreach (var note in plan.Skipped) Log.Info($"Steam catalog: {note}");
+            var done = await _catalog.ApplyAsync(_api, plan);
+            Log.Info($"Steam catalog: {done} change(s) applied");
+            // Read our entries back so the exit watch knows their names.
+            await Task.Run(() => _catalog.PlanAsync(_api, enabled));
+        }
+        catch (Exception ex) { Log.Error("Steam catalog", ex); }
+        finally { _syncingCatalog = false; }
     }
 
     void UpdateTray()
@@ -135,6 +183,12 @@ public partial class App : Application
         items.Add(new("Show when a device connects", () => ShowOnConnect = !ShowOnConnect, Checked: ShowOnConnect, Radio: false));
         items.Add(new("Pause media when a game starts", () => GameMediaPause.Enabled = !GameMediaPause.Enabled,
             Checked: GameMediaPause.Enabled, Radio: false));
+        items.Add(new("Show Steam games in Apollo", () =>
+        {
+            SteamCatalog.Enabled = !SteamCatalog.Enabled;
+            _nextCatalogSync = DateTime.MinValue; // apply at the next idle poll
+            _ = PollAsync();
+        }, Checked: SteamCatalog.Enabled, Radio: false));
         if (!IsDevBuild) items.Add(new("Start with Windows", () => SetStartWithWindows(!StartsWithWindows), Checked: StartsWithWindows, Radio: false));
         items.Add(NativeMenu.Item.Separator);
         items.Add(new("Quit", Quit));
