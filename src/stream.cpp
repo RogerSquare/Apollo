@@ -30,6 +30,7 @@ extern "C" {
 #include "nvhttp.h"
 #include "platform/common.h"
 #include "process.h"
+#include "steamctl.h"
 #include "stream.h"
 #include "sync.h"
 #include "system_tray.h"
@@ -1295,6 +1296,16 @@ namespace stream {
           return;
         }
 
+        // fork: the virtual Steam Controller relay shares the audio port (see steamctl.h)
+        if (buf_elem == 1 && steamctl::is_ours(buf[buf_elem].data(), bytes)) {
+          auto handle = sock.native_handle();
+          auto to = peer;
+          steamctl::receive(buf[buf_elem].data(), bytes, [handle, to](const std::string &datagram) {
+            ::sendto(handle, datagram.data(), (int) datagram.size(), 0, to.data(), (int) to.size());
+          });
+          return;
+        }
+
         if (bytes == 4) {
           // For legacy PING packets, find the matching session by address.
           auto it = peer_to_session.find(peer.address());
@@ -2075,6 +2086,9 @@ namespace stream {
         // Cancel the kill task if we manage to return from this function
         task_pool.cancel(force_kill);
       });
+
+      // fork: the device's virtual Steam Controller goes with its stream
+      steamctl::close(session.device_uuid);
 
       BOOST_LOG(debug) << "Waiting for video to end..."sv;
       session.videoThread.join();

@@ -45,6 +45,13 @@ try {
     foreach ($dll in Get-ChildItem $BuildDir -Filter *.dll -File) {
         Copy-Item $dll.FullName $InstallDir -Force
     }
+    # The virtual Steam Controller needs WinUHid.dll next to sunshine.exe (see FORK.md). It is
+    # built apart from Apollo: take it from a sibling checkout when there is one.
+    $uhid = Join-Path $PSScriptRoot '..\..\..\winuhid\build\Release\x64\WinUHid.dll'
+    if (Test-Path $uhid) {
+        Copy-Item (Resolve-Path $uhid).Path $InstallDir -Force
+        Log 'Copied WinUHid.dll'
+    }
     # assets: web UI + shaders + images. robocopy follows the shaders junction.
     robocopy (Join-Path $BuildDir 'assets') (Join-Path $InstallDir 'assets') /E /NFL /NDL /NJH /NJS | Out-Null
     if ($LASTEXITCODE -ge 8) { throw "Asset copy failed (robocopy $LASTEXITCODE)" }
