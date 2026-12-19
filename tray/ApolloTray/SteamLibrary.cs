@@ -371,4 +371,91 @@ public static class SteamLibrary
     }
 
     public static string CoverDir => Path.Combine(Log.Dir, "covers");
+
+    /// <summary>
+    /// Wide art for a game, exported beside its cover for the client to show where a wide picture
+    /// fits better than an upright one. Steam keeps a banner without the game's name
+    /// (library_hero) and the name as a separate picture (logo). Both go out, as
+    /// "&lt;cover&gt;.wide.jpg" and "&lt;cover&gt;.logo.png", and the client lays one over the other: that stays
+    /// sharp where Steam's small header image would not. A game with no banner, or no name
+    /// picture to go on it, gets the header as it is and no logo. A shortcut gets the wide art
+    /// the owner gave it in Steam. Apollo serves these files to a client that asks (AssetIdx 1, 2).
+    /// </summary>
+    public static void EnsureWide(string steamPath, SteamGame game, string? coverDir = null)
+    {
+        coverDir ??= CoverDir;
+        string stem;
+        string? wide, logo = null;
+        if (game.Shortcut is { } shortcut)
+        {
+            stem = $"steam_shortcut_{shortcut.AppId}";
+            var grid = Path.Combine(shortcut.ConfigDir, "grid");
+            wide = GridArt(grid, $"{shortcut.AppId}");
+            if (wide == null)
+            {
+                wide = GridArt(grid, $"{shortcut.AppId}_hero");
+                if (wide != null) logo = GridArt(grid, $"{shortcut.AppId}_logo");
+            }
+        }
+        else
+        {
+            stem = $"steam_{game.AppId}";
+            var perApp = Path.Combine(steamPath, "appcache", "librarycache", game.AppId.ToString());
+            var banner = CachedArt(perApp, "library_hero*.jpg");
+            var name = CachedArt(perApp, "logo*.png");
+            var header = CachedArt(perApp, "library_header*.jpg") ?? CachedArt(perApp, "header*.jpg");
+            if (banner != null && name != null) (wide, logo) = (banner, name);
+            else wide = header ?? banner;
+        }
+
+        try
+        {
+            Directory.CreateDirectory(coverDir);
+            // One wide file at most: a game whose art changed kind must not keep the old one.
+            foreach (var ending in new[] { ".wide.jpg", ".wide.png" })
+            {
+                var target = Path.Combine(coverDir, stem + ending);
+                var wanted = wide != null && ending == WideEnding(wide);
+                if (wanted) CopyIfNewer(wide!, target);
+                else if (File.Exists(target)) File.Delete(target);
+            }
+            var logoTarget = Path.Combine(coverDir, stem + ".logo.png");
+            if (logo != null && Path.GetExtension(logo).Equals(".png", StringComparison.OrdinalIgnoreCase)) CopyIfNewer(logo, logoTarget);
+            else if (File.Exists(logoTarget)) File.Delete(logoTarget);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Log.Warn($"Wide art {stem}: {ex.Message}");
+        }
+    }
+
+    static string WideEnding(string source) =>
+        Path.GetExtension(source).Equals(".png", StringComparison.OrdinalIgnoreCase) ? ".wide.png" : ".wide.jpg";
+
+    /// <summary>A picture in Steam's art cache for one app, never the blurred copy Steam keeps of a banner.</summary>
+    static string? CachedArt(string perApp, string pattern) =>
+        !Directory.Exists(perApp) ? null : Directory.EnumerateFiles(perApp, pattern, SearchOption.AllDirectories)
+            .Where(f => !Path.GetFileName(f).Contains("blur", StringComparison.OrdinalIgnoreCase))
+            .OrderBy(f => f.Length) // the copy directly in the app folder wins over a nested one
+            .FirstOrDefault();
+
+    static string? GridArt(string grid, string stem)
+    {
+        if (!Directory.Exists(grid)) return null;
+        foreach (var extension in new[] { ".png", ".jpg", ".jpeg" })
+        {
+            var file = Path.Combine(grid, stem + extension);
+            if (File.Exists(file)) return file;
+        }
+        return null;
+    }
+
+    static void CopyIfNewer(string source, string target)
+    {
+        if (File.Exists(target) && File.GetLastWriteTimeUtc(target) >= File.GetLastWriteTimeUtc(source)
+            && new FileInfo(target).Length == new FileInfo(source).Length) return;
+        var temp = target + ".tmp";
+        File.Copy(source, temp, overwrite: true);
+        File.Move(temp, target, overwrite: true);
+    }
 }

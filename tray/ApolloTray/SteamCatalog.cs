@@ -86,6 +86,7 @@ public sealed class SteamCatalog
         {
             wanted.Add(game.AppId);
             var cover = SteamLibrary.EnsureCover(steamPath!, game) ?? "";
+            SteamLibrary.EnsureWide(steamPath!, game);
             if (managed.TryGetValue(game.AppId, out var existing))
             {
                 if (NeedsUpdate(existing, game, cover, closeScript))

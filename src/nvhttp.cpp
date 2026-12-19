@@ -1533,12 +1533,41 @@ namespace nvhttp {
 
     auto args = request->parse_query_string();
     auto app_image = proc::proc.get_app_image(util::from_view(get_arg(args, "appid")));
+    std::string content_type = "image/png";
+
+    // fork: the tray app exports wide art beside a game's cover. AssetIdx 1 asks for it
+    // (<cover>.wide.jpg or .wide.png) and 2 for the game's name as a picture to lay over it
+    // (<cover>.logo.png). There is no stand-in for either: a game without one gets "not found".
+    // Stock clients only ever ask for 0, the cover, and get what they always did.
+    auto asset_index = get_arg(args, "AssetIdx", "0");
+    if (asset_index == "1" || asset_index == "2") {
+      std::vector<std::string> endings = asset_index == "1" ? std::vector<std::string> {".wide.jpg", ".wide.png"} : std::vector<std::string> {".logo.png"};
+      std::string found;
+      for (auto &ending : endings) {
+        auto candidate = std::filesystem::path(app_image).replace_extension(ending);
+        std::error_code ec;
+        if (std::filesystem::is_regular_file(candidate, ec)) {
+          found = candidate.string();
+          if (ending.ends_with(".jpg")) {
+            content_type = "image/jpeg";
+          }
+          break;
+        }
+      }
+      if (found.empty()) {
+        fg.disable();
+        response->write(SimpleWeb::StatusCode::client_error_not_found);
+        response->close_connection_after_response = true;
+        return;
+      }
+      app_image = found;
+    }
 
     fg.disable();
 
     std::ifstream in(app_image, std::ios::binary);
     SimpleWeb::CaseInsensitiveMultimap headers;
-    headers.emplace("Content-Type", "image/png");
+    headers.emplace("Content-Type", content_type);
     response->write(SimpleWeb::StatusCode::success_ok, in, headers);
     response->close_connection_after_response = true;
   }
