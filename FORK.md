@@ -227,6 +227,14 @@ Apollo runs as SYSTEM.
   ever changed or removed; hand-made apps are left alone, and a game whose name matches one is skipped.
 - **Covers**: Steam's cached portrait capsule (`appcache\librarycache\<id>\...`) converted to PNG in
   `%LOCALAPPDATA%\ApolloTray\covers`, because Apollo only serves PNG.
+- **Wide art**: beside each cover the tray also exports, unconverted, Steam's banner for the game
+  (`library_hero`) as `<cover>.wide.jpg` and the game's name as a picture (`logo`) as
+  `<cover>.logo.png`, for a client that shows a game in a wide frame and lays one over the other
+  (Pythia's library row). A game with no banner, or no name picture, gets Steam's header as the
+  wide file and no logo; a shortcut gets its wide grid art (`config\grid\<id>.png`), or its hero
+  and logo. `/appasset` serves them as `AssetIdx=1` (wide) and `AssetIdx=2` (logo) and answers
+  404 for a game that has none; `AssetIdx=0`, the only one stock clients ask for, is the cover as
+  before. Nothing in `apps.json` changes.
 - **When it writes**: only while nothing is running. Apollo reloads its app list on every save and
   that ends the running session, so the sync waits for an idle poll (start-up, then every 5 minutes,
   and right after the setting changes).
