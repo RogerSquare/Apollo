@@ -103,6 +103,28 @@ POST /api/session/host-policy    {display?, mute_wavelink?}  applies to the runn
 Live changes switch topology in place (stock <-> primary <-> exclusive); a change made while paused is
 applied on resume. `mute_wavelink` is state only in Apollo; Handoff acts on it.
 
+### A device's own policy (`/hostpolicy`, paired HTTPS port)
+
+The endpoints above only answer on loopback, so a streaming device could not change its own settings.
+`GET /hostpolicy` is served on the pairing-authenticated HTTPS port (47984), next to `/launch` and
+`/cancel`. The client certificate identifies the device, so a device can only ever read or change its
+own policy, and nothing new listens on the network.
+
+```text
+GET /hostpolicy                               -> <root status_code="200"><display>stock|primary|exclusive</display>
+                                                 <mutedesk>0|1</mutedesk><live>0|1</live></root>
+GET /hostpolicy?display=primary&mutedesk=1    same reply after the change. Either parameter may be omitted.
+```
+
+- A change is saved as that device's override and, when that device is the one streaming (`live` 1),
+  applied to the running session at once, exactly like `POST /api/session/host-policy`.
+- Reading needs the view or launch permission; changing needs launch. Otherwise status_code 403.
+  Bad values give 400.
+- Any call marks the device as managing its own policy until Apollo restarts. `/api/session` reports
+  it as `app.client_manages_policy`, and the tray app then leaves its connect flyout closed for that
+  device. A client that wants this asks before every launch (Playhouse does).
+- Stock Moonlight clients never call it, so nothing changes for them.
+
 ### Local API token
 
 Companion apps authenticate without the web UI password: on every start Apollo writes a random token to
@@ -126,6 +148,8 @@ right-click a native menu. Talks to Apollo only through the local token API abov
 - When a device connects the flyout opens by itself on the **streamed display** (from `app.display_name`
   in `/api/session`, placed per monitor in pixels), so it can be adjusted from the device; it closes
   after 15 s unless used. Toggle: menu > "Show when a device connects" (HKCU\Software\ApolloTray).
+  It stays closed for a device that manages its own policy (`app.client_manages_policy`, see
+  `/hostpolicy`), because that device already has these controls on its own screen.
 - **Touch mode** tile (`touch_scale`): see below. The menu's Touch mode submenu picks the scale.
 - **Pause media when a game starts** (menu toggle, default on): when Steam's `RunningAppID` changes to
   a game, everything playing in Windows' media controls (a browser video, Spotify) is paused. Works
