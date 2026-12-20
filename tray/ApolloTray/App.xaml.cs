@@ -123,7 +123,12 @@ public partial class App : Application
                 if (next.Reachable) _nextCatalogSync = DateTime.MinValue;
             }
             if (next.Reachable && next.InstallRequests > 0) _ = InstallRequestedAsync();
-            if ((next.Stream?.Name) != (_status.Stream?.Name)) Log.Info(next.Stream != null ? $"Streaming to {next.Stream.Name}" : "Not streaming");
+            if ((next.Stream?.Name) != (_status.Stream?.Name))
+            {
+                Log.Info(next.Stream != null ? $"Streaming to {next.Stream.Name}" : "Not streaming");
+                // A game was just played: tell Apollo the new order at the next idle moment.
+                if (next.Stream == null) _nextCatalogSync = DateTime.MinValue;
+            }
             var connected = next.Stream != null && next.Stream.Uuid != _status.Stream?.Uuid;
             var previous = _status;
             _status = next;
@@ -273,21 +278,24 @@ public partial class App : Application
     }
 
     /// <summary>
-    /// Gives Apollo the owner's games that are not installed here, whenever that list has
-    /// changed: a new fetch, a game installed or removed, the key taken away (an empty list).
+    /// Gives Apollo what devices are shown about the Steam library, whenever it has changed: the
+    /// games not installed here (a new fetch, a game installed or removed, the key taken away),
+    /// and when each installed game was last played, which changes every time one is.
     /// </summary>
     async Task PublishLibraryAsync()
     {
         if (SteamLibrary.SteamPath() is not string steam) return;
         var (owned, fetched) = SteamOwned.HasKey ? SteamOwned.Stored(SteamOwned.AccountId(steam)) : (Array.Empty<OwnedGame>(), default(DateTime));
-        var installed = await Task.Run(() => SteamLibrary.Scan(steam).Where(g => g.Shortcut == null).Select(g => g.AppId).ToList());
-        var missing = SteamOwned.NotInstalled(owned, installed);
-        var mark = $"{fetched:o}|{missing.Count}|{string.Join(",", installed.OrderBy(i => i))}";
+        var here = await Task.Run(() => SteamLibrary.Scan(steam));
+        var missing = SteamOwned.NotInstalled(owned, here.Where(g => g.Shortcut == null).Select(g => g.AppId));
+        var mark = $"{fetched:o}|{missing.Count}|{string.Join(",", here.OrderBy(g => g.Source, StringComparer.Ordinal).Select(g => $"{g.Source}@{g.LastPlayed}"))}";
         if (mark == _librarySent) return;
-        if (await _api.SetLibraryAsync(missing))
+        if (await _api.SetLibraryAsync(missing, here))
         {
+            var first = _librarySent == null;
             _librarySent = mark;
-            Log.Info($"Steam library: gave Apollo {missing.Count} game(s) that are not installed here");
+            // Not a line for every game played: the first time, and when the not-installed count is worth saying.
+            if (first) Log.Info($"Steam library: gave Apollo {missing.Count} game(s) that are not installed here, and when {here.Count(g => g.LastPlayed > 0)} installed one(s) were last played");
         }
     }
 

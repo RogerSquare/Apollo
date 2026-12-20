@@ -274,6 +274,9 @@ Apollo runs as SYSTEM.
   (`install_requests`); the tray takes it (`POST /api/library/requests/take`), checks the game
   is on its own list and not installed, and hands it to Steam (`steam://install/N`), which
   shows its install window on the PC. Nothing is installed without that window being answered.
+  The same post carries `"played": [{"source", "last"}]`: when Steam last saw each installed
+  game played (`LastPlayed` in its manifest, `LastPlayTime` for a shortcut), by the marker its
+  entry has in Apollo's app list. A client can order its list by it. This part needs no key.
 - **Testing**: `ApolloTray.exe --scan-steam` and `--plan-steam` write
   `%LOCALAPPDATA%\ApolloTray\steam-report.json` (the games found; with `--plan`, also what would be
   added, updated or removed) and exit. Neither writes to Apollo.

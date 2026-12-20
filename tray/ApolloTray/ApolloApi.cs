@@ -143,12 +143,15 @@ public sealed class ApolloApi : IDisposable
     public Task<bool> DeleteAppAsync(string uuid) => PostOkAsync("api/apps/delete", new { uuid });
 
     /// <summary>
-    /// Gives Apollo the games the owner has but has not installed, for it to hand to streaming
-    /// devices. Names and numbers only: the key they were fetched with is not part of it.
+    /// Gives Apollo what streaming devices are shown about the owner's Steam library: the games
+    /// they have but have not installed, and when Steam last saw each installed one played, by
+    /// the marker its entry carries in Apollo's app list. Names and numbers only: the key the
+    /// list was fetched with is not part of it.
     /// </summary>
-    public Task<bool> SetLibraryAsync(IEnumerable<OwnedGame> games) => PostOkAsync("api/library", new
+    public Task<bool> SetLibraryAsync(IEnumerable<OwnedGame> notInstalled, IEnumerable<SteamGame> installed) => PostOkAsync("api/library", new
     {
-        games = games.Select(g => new { appid = g.AppId, name = g.Name, minutes = g.MinutesPlayed, last = g.LastPlayed }).ToArray(),
+        games = notInstalled.Select(g => new { appid = g.AppId, name = g.Name, minutes = g.MinutesPlayed, last = g.LastPlayed }).ToArray(),
+        played = installed.Where(g => g.LastPlayed > 0).Select(g => new { source = g.Source, last = g.LastPlayed }).ToArray(),
     });
 
     /// <summary>The installs streaming devices have asked for since last asked. Each is handed out once.</summary>

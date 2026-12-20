@@ -17,6 +17,9 @@ public sealed record SteamGame(int AppId, string Name, string InstallDir, string
     /// <summary>Set for a program the owner added to Steam ("Add a Non-Steam Game").</summary>
     public SteamShortcut? Shortcut { get; init; }
 
+    /// <summary>When Steam last saw it played, in seconds since 1970. 0 when never, or not recorded.</summary>
+    public long LastPlayed { get; init; }
+
     /// <summary>How the entry is marked in Apollo's app list.</summary>
     public string Source => Shortcut != null ? $"steam:shortcut:{Shortcut.AppId}" : $"steam:{AppId}";
 
@@ -178,7 +181,9 @@ public static class SteamLibrary
             if (fields.GetValueOrDefault("ishidden") is int hidden && hidden != 0) continue;
             if (!Path.IsPathFullyQualified(exe) || !fileExists(exe)) continue;
             var shortcut = new SteamShortcut(unchecked((uint)id), exe, configDir);
-            games.Add(new SteamGame(shortcut.CatalogId, name, "", "") { Shortcut = shortcut });
+            // Steam keeps this one as a signed 32-bit number.
+            var played = fields.GetValueOrDefault("LastPlayTime") is int time && time > 0 ? time : 0;
+            games.Add(new SteamGame(shortcut.CatalogId, name, "", "") { Shortcut = shortcut, LastPlayed = played });
         }
         return games;
     }
@@ -253,7 +258,8 @@ public static class SteamLibrary
         if (!keys.TryGetValue("installdir", out var dir) || string.IsNullOrWhiteSpace(dir)) return null;
         // StateFlags bit 4 = fully installed. Anything else is still downloading or broken.
         if (!keys.TryGetValue("StateFlags", out var flagsText) || !int.TryParse(flagsText, out var flags) || (flags & 4) == 0) return null;
-        return new SteamGame(id, name.Trim(), dir, library);
+        var played = keys.TryGetValue("LastPlayed", out var playedText) && long.TryParse(playedText, out var when) && when > 0 ? when : 0;
+        return new SteamGame(id, name.Trim(), dir, library) { LastPlayed = played };
     }
 
     /// <summary>
