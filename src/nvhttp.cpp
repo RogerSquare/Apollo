@@ -1436,6 +1436,27 @@ namespace nvhttp {
       launch_session->input_only = true;
     }
 
+    // Fork: a client that rejoins asking for another size than the app's virtual display has is
+    // given a display of that size, as a physical display would be set to it just below.
+    // Without this the picture is scaled into the size asked for, with bars.
+    if (proc::proc.wants_other_display_size(*launch_session)) {
+      // The client's own earlier session may still be closing. Give it a moment.
+      int sessions = rtsp_stream::session_count();
+      for (int waited = 0; sessions != 0 && waited < 25; waited++) {
+        std::this_thread::sleep_for(100ms);
+        sessions = rtsp_stream::session_count();
+      }
+      if (sessions != 0) {
+        BOOST_LOG(info) << "Virtual Display: ["sv << named_cert_p->name << "] asks for another size, but a client is streaming. The display stays as it is."sv;
+      } else if (proc::proc.reshape_virtual_display(*launch_session) && video::probe_encoders()) {
+        tree.put("root.resume", 0);
+        tree.put("root.<xmlattr>.status_code", 503);
+        tree.put("root.<xmlattr>.status_message", "Failed to initialize video capture/encoding. Is a display connected and turned on?");
+
+        return;
+      }
+    }
+
     if (no_active_sessions && !proc::proc.virtual_display) {
       // We want to prepare display only if there are no active sessions
       // and the current session isn't virtual display at the moment.
@@ -1639,6 +1660,12 @@ namespace nvhttp {
     auto status = proc::proc.host_status();
     tree.put("root.managed", status && !status->app_source.empty() ? 1 : 0);
     tree.put("root.state", game_state());
+    // The stream's virtual display, and that a client rejoining at another size is given a
+    // display of that size (see resume). Zeros when the app is not on a virtual display.
+    auto display_size = proc::proc.virtual_display_size();
+    tree.put("root.screenwidth", display_size.first);
+    tree.put("root.screenheight", display_size.second);
+    tree.put("root.screenreshape", 1);
     tree.put("root.<xmlattr>.status_code", 200);
   }
 
