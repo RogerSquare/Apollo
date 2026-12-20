@@ -1666,6 +1666,11 @@ namespace nvhttp {
     tree.put("root.screenwidth", display_size.first);
     tree.put("root.screenheight", display_size.second);
     tree.put("root.screenreshape", 1);
+    // What Windows has that display at this moment. Not the same thing: a game can put the
+    // display at a resolution of its own, and then the picture has bars whatever was asked for.
+    auto display_now = proc::proc.virtual_display_size_now();
+    tree.put("root.screennowwidth", display_now.first);
+    tree.put("root.screennowheight", display_now.second);
     tree.put("root.<xmlattr>.status_code", 200);
   }
 

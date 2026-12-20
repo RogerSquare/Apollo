@@ -180,6 +180,23 @@ namespace proc {
 #endif
   }
 
+  /**
+   * @brief The id a virtual display of this size is made with (fork).
+   *
+   * The driver builds a display's EDID from the first bytes of its id, and the EDID is all
+   * Windows knows it by. A display made at another size under the same id is therefore the same
+   * monitor to Windows, which puts it back at the resolution it last saw that monitor at; and
+   * while two of them exist the driver itself hands the new one the old one's list of modes.
+   * So the size goes into the id, all of it: a game's 21:9 display and its 16:9 one are two
+   * monitors, each only ever seen at one size.
+   */
+  static uuid_util::uuid_t display_identity(uuid_util::uuid_t base, std::uint32_t width, std::uint32_t height) {
+    const std::uint64_t size = ((std::uint64_t) width << 32) | height;
+    base.b64[0] ^= size * 0x9E3779B97F4A7C15ULL;
+    base.b64[1] ^= size * 0xC2B2AE3D27D4EB4FULL;
+    return base;
+  }
+
   int proc_t::execute(const ctx_t& app, std::shared_ptr<rtsp_stream::launch_session_t> launch_session) {
     if (_app_id == input_only_app_id) {
       terminate(false, false);
@@ -281,13 +298,15 @@ namespace proc {
           device_uuid = uuid_util::uuid_t::parse(launch_session->unique_id);
         }
 
-        memcpy(&launch_session->display_guid, &device_uuid, sizeof(GUID));
-
         // Fork: kept for a client that rejoins asking for another size (reshape_virtual_display).
         _vdisplay_uuid = device_uuid;
         _vdisplay_device_name = device_name;
-        _vdisplay_launch_width = render_width;
-        _vdisplay_launch_height = render_height;
+
+        // Fork: one monitor per size, see display_identity().
+        device_uuid = display_identity(device_uuid, render_width, render_height);
+        device_uuid_str = device_uuid.string();
+
+        memcpy(&launch_session->display_guid, &device_uuid, sizeof(GUID));
 
         int target_fps = launch_session->fps ? launch_session->fps : 60000;
 
@@ -332,6 +351,7 @@ namespace proc {
           this->display_name = platf::to_utf8(vdisplayName);
           _vdisplay_width = render_width;
           _vdisplay_height = render_height;
+          _vdisplay_fps = target_fps;
 
           // When using virtual display, we don't care which display user configured to use.
           // So we always set output_name to the newly created virtual display as a workaround for
@@ -366,6 +386,7 @@ namespace proc {
         display_device::reset_persistence();
       }
     }
+    ensure_virtual_display_mode("the launch");
 
 #else
 
@@ -669,6 +690,70 @@ namespace proc {
     return {_vdisplay_width, _vdisplay_height};
   }
 
+  std::pair<std::uint32_t, std::uint32_t> proc_t::virtual_display_size_now() {
+#ifdef _WIN32
+    // A change of displays can hold host_mutex for seconds and this answers a client's poll,
+    // so do not wait for it: no answer this time is fine.
+    std::string name_utf8;
+    {
+      std::unique_lock lg {host_mutex, std::defer_lock};
+      if (!lg.try_lock_for(200ms)) {
+        return {0, 0};
+      }
+      if (this->virtual_display) {
+        name_utf8 = this->display_name;
+      }
+    }
+    int width = 0;
+    int height = 0;
+    if (!name_utf8.empty() && VDISPLAY::currentDisplayMode(platf::from_utf8(name_utf8).c_str(), width, height)) {
+      return {(std::uint32_t) width, (std::uint32_t) height};
+    }
+#endif
+    return {0, 0};
+  }
+
+  bool proc_t::virtual_display_at_its_size() {
+#ifdef _WIN32
+    if (!this->virtual_display || !_vdisplay_width || !_vdisplay_height || this->display_name.empty()) {
+      return true;
+    }
+    int width = 0;
+    int height = 0;
+    if (!VDISPLAY::currentDisplayMode(platf::from_utf8(this->display_name).c_str(), width, height)) {
+      return true;
+    }
+    return (std::uint32_t) width == _vdisplay_width && (std::uint32_t) height == _vdisplay_height;
+#else
+    return true;
+#endif
+  }
+
+  void proc_t::ensure_virtual_display_mode(const char *after) {
+#ifdef _WIN32
+    if (!this->virtual_display || !_vdisplay_width || !_vdisplay_height || this->display_name.empty()) {
+      return;
+    }
+    const auto name = platf::from_utf8(this->display_name);
+    int width = 0;
+    int height = 0;
+    if (!VDISPLAY::currentDisplayMode(name.c_str(), width, height)) {
+      BOOST_LOG(warning) << "Virtual Display: could not read its size after "sv << after;
+      return;
+    }
+    if ((std::uint32_t) width == _vdisplay_width && (std::uint32_t) height == _vdisplay_height) {
+      return;
+    }
+
+    BOOST_LOG(warning) << "Virtual Display: Windows has it at "sv << width << 'x' << height << " after "sv << after
+                       << ", it was made for "sv << _vdisplay_width << 'x' << _vdisplay_height << ". Setting that again."sv;
+    VDISPLAY::changeDisplaySettings(name.c_str(), _vdisplay_width, _vdisplay_height, _vdisplay_fps ? _vdisplay_fps : 60000);
+    if (VDISPLAY::currentDisplayMode(name.c_str(), width, height)) {
+      BOOST_LOG(info) << "Virtual Display: now at "sv << width << 'x' << height;
+    }
+#endif
+  }
+
   bool proc_t::wants_other_display_size(const rtsp_stream::launch_session_t &session) {
     std::uint32_t width = 0;
     std::uint32_t height = 0;
@@ -711,12 +796,8 @@ namespace proc {
       target_fps *= 2;
     }
 
-    // Each size is a display of its own to Windows, so what it remembers about one (scaling,
-    // position) is not applied to another. The size the app was launched at keeps the plain id.
-    auto uuid = _vdisplay_uuid;
-    if (width != _vdisplay_launch_width || height != _vdisplay_launch_height) {
-      uuid.b64[1] ^= (((std::uint64_t) width << 32) | height) * 0x9E3779B97F4A7C15ULL;
-    }
+    // Each size is a monitor of its own to Windows, see display_identity().
+    const auto uuid = display_identity(_vdisplay_uuid, width, height);
     GUID guid;
     memcpy(&guid, &uuid, sizeof(GUID));
     const GUID old_guid = _launch_session->display_guid;
@@ -770,6 +851,7 @@ namespace proc {
     config::video.output_name = display_device::map_display_name(this->display_name);
     _vdisplay_width = width;
     _vdisplay_height = height;
+    _vdisplay_fps = target_fps;
     if (!mode_changed_display.empty()) {
       mode_changed_display = this->display_name;
     }
@@ -779,6 +861,11 @@ namespace proc {
       display_device::configure_display(config::video, session);
       display_device::reset_persistence();
     }
+
+    // Taking the old display away is one more change of the set of displays, which Windows
+    // takes a moment over. Nothing on the new display has had time to choose a resolution.
+    std::this_thread::sleep_for(250ms);
+    ensure_virtual_display_mode("the old display went");
 
     if (hdr_was_on) {
       // As at launch: Windows does not take HDR on a display that has just appeared.
@@ -844,11 +931,15 @@ namespace proc {
     }
 
     BOOST_LOG(info) << "Host policy: live change of display to "sv << host_policy::to_string(policy.display);
+    const bool size_was_right = virtual_display_at_its_size();
     if (policy.display == host_policy::display_e::stock) {
       display_device::revert_configuration_now();
       _host_display = host_policy::display_e::stock;
     } else {
       apply_host_display(policy.display);
+    }
+    if (size_was_right) {
+      ensure_virtual_display_mode("a change of the desk's displays");
     }
     return true;
   }
@@ -867,7 +958,15 @@ namespace proc {
       // Fork: re-apply the topology pause() reverted, using the session's (now resuming client's) policy.
       if (_host_display_paused) {
         if (this->virtual_display && _live_policy.display != host_policy::display_e::stock) {
+          // A game may have the display at a resolution of its own, which is its business.
+          const bool size_was_right = virtual_display_at_its_size();
           apply_host_display(_live_policy.display);
+          if (size_was_right) {
+            ensure_virtual_display_mode("the rejoin");
+          } else {
+            BOOST_LOG(info) << "Virtual Display: not at the size it was made for ("sv << _vdisplay_width << 'x' << _vdisplay_height
+                            << ") before the rejoin, so something on it chose that. Left as it is."sv;
+          }
         } else {
           // Stock behavior (or no virtual display): the topology is already restored.
           _host_display = host_policy::display_e::stock;
@@ -1105,6 +1204,7 @@ namespace proc {
     virtual_display = false;
     _vdisplay_width = 0;
     _vdisplay_height = 0;
+    _vdisplay_fps = 0;
     allow_client_commands = false;
 
     if (_saved_input_config) {

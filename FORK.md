@@ -190,12 +190,28 @@ the size it was made with, plus the common 16:9 sizes, and has no call to add on
 - Only with no client streaming. The handler waits up to 2.5 seconds for the rejoining client's
   own earlier session to finish closing; if a client is still streaming after that, the display
   stays as it is and the log says so.
-- Each size is a display of its own to Windows (its id is the launch id mixed with the size), so
-  what Windows remembers for one is not applied to another. The launch size keeps the plain id.
+- Each size is a monitor of its own to Windows, at launch as well as at a rejoin: the size is
+  mixed into the whole id the display is made with (`display_identity`). The driver builds a
+  display's EDID from the first bytes of that id and the EDID is all Windows knows a monitor by,
+  so a display made at another size under the same id is the same monitor, and Windows puts it
+  back at the resolution it last saw that monitor at whenever the set of active displays
+  changes. While two such displays exist the driver also hands the new one the old one's list
+  of modes. Seen on 2026-12-19, when only the last bytes of the id carried the size: a game
+  launched at 2560x1080 came up on a 1920x1080 display, and the change back to 1920x1080 then
+  gave 2560x1080.
+- After every change of the set of displays (launch, the old display's removal, the host
+  policy's topology at a rejoin or changed while streaming) the display's size is read back and
+  set again if Windows has it at another (`ensure_virtual_display_mode`). With a game already on
+  the display this is done only if the size was right before the change: a game that has put the
+  display at a resolution of its own is left alone.
 - If the old display had HDR on, it is turned on for the new one a second later.
-- `/gamestate` gains `<screenwidth>`, `<screenheight>` (the stream's virtual display, zeros when
-  the app is not on one) and `<screenreshape>1</screenreshape>`, so a client can tell that this
-  Apollo does it and can check afterwards that it did.
+- `/gamestate` gains `<screenwidth>`, `<screenheight>` (the size the stream's virtual display
+  was made for, zeros when the app is not on one) and `<screenreshape>1</screenreshape>`, so a
+  client can tell that this Apollo does it and can check afterwards that it did. It also gains
+  `<screennowwidth>` and `<screennowheight>`: the size Windows has that display at this moment.
+  They differ when something has changed the display's resolution since, a game in exclusive
+  full screen at a resolution of its own most often, and then the picture has bars whatever
+  shape was asked for.
 - What a game makes of its display being swapped is the game's business. A borderless window
   follows the display; a game in exclusive full screen may need its own resolution setting.
 

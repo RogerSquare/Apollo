@@ -375,6 +375,17 @@ LONG changeDisplaySettings(const wchar_t* deviceName, int width, int height, int
 }
 
 
+bool currentDisplayMode(const wchar_t* deviceName, int& width, int& height) {
+	DEVMODEW devMode{};
+	devMode.dmSize = sizeof(devMode);
+	if (!EnumDisplaySettingsExW(deviceName, ENUM_CURRENT_SETTINGS, &devMode, 0)) {
+		return false;
+	}
+	width = (int)devMode.dmPelsWidth;
+	height = (int)devMode.dmPelsHeight;
+	return width > 0 && height > 0;
+}
+
 namespace {
 	struct MoveWindowsContext {
 		HMONITOR from;

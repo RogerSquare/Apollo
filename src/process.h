@@ -203,11 +203,37 @@ namespace proc {
      */
     std::pair<std::uint32_t, std::uint32_t> virtual_display_size();
 
+    /**
+     * @brief The size Windows has the running app's virtual display at right now, zeros when it
+     * has none or it cannot be read (fork). It differs from virtual_display_size() when
+     * something has changed the display's resolution since: a game going full screen at a
+     * resolution of its own, most often.
+     */
+    std::pair<std::uint32_t, std::uint32_t> virtual_display_size_now();
+
   private:
     /**
      * @brief Apply the host policy's display topology to the current virtual display (fork).
      */
     void apply_host_display(host_policy::display_e display);
+
+    /**
+     * @brief Put the virtual display back at the size it was made for if Windows has it at
+     * another (fork). Windows applies what it remembers of a display whenever the set of active
+     * displays changes, so this follows every such change.
+     *
+     * A game can put the display at a resolution of its own, and that is left alone: with a
+     * game on the display, call this only when virtual_display_at_its_size() was true before
+     * the change.
+     * @param after What has just happened, for the log.
+     */
+    void ensure_virtual_display_mode(const char *after);
+
+    /**
+     * @brief Whether Windows has the virtual display at the size it was made for (fork). True
+     * also when there is none or it cannot be read: nothing to put right then.
+     */
+    bool virtual_display_at_its_size();
 
     // Fork: host policy display topology state for the running app.
     // Guarded by host_mutex in process.cpp: the config HTTP thread changes it live while the
@@ -221,9 +247,8 @@ namespace proc {
     // numbers, not atomics: proc_t has to stay movable, and a reader a moment behind does no harm.
     std::uint32_t _vdisplay_width = 0;
     std::uint32_t _vdisplay_height = 0;
-    std::uint32_t _vdisplay_launch_width = 0;  ///< The size the app was launched at keeps the plain id.
-    std::uint32_t _vdisplay_launch_height = 0;
-    uuid_util::uuid_t _vdisplay_uuid {};
+    int _vdisplay_fps = 0;  ///< In thousandths, as the driver takes it.
+    uuid_util::uuid_t _vdisplay_uuid {};  ///< The client's or app's id, before the size is folded in.
     std::string _vdisplay_device_name;
     std::string _host_client_uuid;
     std::string _host_client_name;
