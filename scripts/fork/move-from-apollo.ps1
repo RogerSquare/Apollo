@@ -156,10 +156,10 @@ try {
 
     # 6. The service.
     Log "Creating $NewService"
-    & sc.exe create $NewService binPath= "`"$newSvcExe`"" start= auto DisplayName= $NewName | Out-Null
-    if ($LASTEXITCODE) { throw "Could not create the service (sc $LASTEXITCODE)" }
+    # The path is stored with its quotes: a service path with a space in it must not go unquoted.
+    New-Service -Name $NewService -BinaryPathName "`"$newSvcExe`"" -DisplayName $NewName -StartupType Automatic `
+        -Description "$NewName sends this PC's games to Pythia on Apple Vision Pro and to Moonlight clients." | Out-Null
     $serviceMade = $true
-    & sc.exe description $NewService "$NewName sends this PC's games to Pythia on Apple Vision Pro and to Moonlight clients." | Out-Null
     Set-Service $OldService -StartupType Disabled
     Start-Service $NewService
 
