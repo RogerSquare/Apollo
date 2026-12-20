@@ -170,6 +170,35 @@ GET  /gamestate   -> <root status_code="200"><managed>0|1</managed><state>none|s
   such window can be attributed. A game that drops out goes back to `starting` at once and to
   `ended` after 6 seconds away. It checks twice a second while such a game is the running app.
 
+### Another screen shape while a game runs (`/resume`, paired HTTPS port)
+
+A client that leaves a game and rejoins it asking for another size (16:9 to 21:9, say) is given a
+virtual display of that size. Stock Apollo keeps the display the game was launched on and scales
+the picture into the size asked for, with bars: the display driver offers a virtual display only
+the size it was made with, plus the common 16:9 sizes, and has no call to add one.
+
+- On `/resume`, when the app is on a virtual display and the size asked for (after the app's or
+  the client's scale factor) differs from the display's: a second display of the new size is
+  added, set up as at launch (mode, the "isolated" arrangement), and only then is the old one
+  removed. The host policy's topology is given back first if it is still in force, and applied
+  again, to the new display, when the stream starts.
+- Before the old display is removed, the windows on it are moved to the new one: a window that
+  filled the old display (a game without a border) fills the new one, a maximized one is
+  maximized there, others keep their place as far as they fit. Left to itself Windows puts them
+  on the primary display, which at that moment is the desk's monitor: seen on 2026-12-19, the
+  game stayed behind and the stream showed an empty desktop.
+- Only with no client streaming. The handler waits up to 2.5 seconds for the rejoining client's
+  own earlier session to finish closing; if a client is still streaming after that, the display
+  stays as it is and the log says so.
+- Each size is a display of its own to Windows (its id is the launch id mixed with the size), so
+  what Windows remembers for one is not applied to another. The launch size keeps the plain id.
+- If the old display had HDR on, it is turned on for the new one a second later.
+- `/gamestate` gains `<screenwidth>`, `<screenheight>` (the stream's virtual display, zeros when
+  the app is not on one) and `<screenreshape>1</screenreshape>`, so a client can tell that this
+  Apollo does it and can check afterwards that it did.
+- What a game makes of its display being swapped is the game's business. A borderless window
+  follows the display; a game in exclusive full screen may need its own resolution setting.
+
 ### Local API token
 
 Companion apps authenticate without the web UI password: on every start Apollo writes a random token to

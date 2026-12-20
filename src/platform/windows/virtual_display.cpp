@@ -375,6 +375,110 @@ LONG changeDisplaySettings(const wchar_t* deviceName, int width, int height, int
 }
 
 
+namespace {
+	struct MoveWindowsContext {
+		HMONITOR from;
+		RECT fromRect;
+		RECT toRect;
+		int moved;
+	};
+
+	bool currentDisplayRect(const wchar_t* deviceName, RECT& rect) {
+		DEVMODEW devMode{};
+		devMode.dmSize = sizeof(devMode);
+		if (!EnumDisplaySettingsExW(deviceName, ENUM_CURRENT_SETTINGS, &devMode, 0)) {
+			return false;
+		}
+		rect.left = devMode.dmPosition.x;
+		rect.top = devMode.dmPosition.y;
+		rect.right = rect.left + (LONG)devMode.dmPelsWidth;
+		rect.bottom = rect.top + (LONG)devMode.dmPelsHeight;
+		return rect.right > rect.left && rect.bottom > rect.top;
+	}
+
+	BOOL CALLBACK moveWindowToDisplay(HWND hwnd, LPARAM lParam) {
+		auto* ctx = (MoveWindowsContext*)lParam;
+		if (!IsWindowVisible(hwnd) || IsHungAppWindow(hwnd)) {
+			return TRUE;
+		}
+		if (MonitorFromWindow(hwnd, MONITOR_DEFAULTTONULL) != ctx->from) {
+			return TRUE;
+		}
+		// The shell's own windows (taskbars, the desktop) belong to their display.
+		wchar_t className[64]{};
+		GetClassNameW(hwnd, className, 64);
+		for (auto shellClass : { L"Shell_TrayWnd", L"Shell_SecondaryTrayWnd", L"Progman", L"WorkerW" }) {
+			if (wcscmp(className, shellClass) == 0) {
+				return TRUE;
+			}
+		}
+
+		const RECT& from = ctx->fromRect;
+		const RECT& to = ctx->toRect;
+		const LONG toWidth = to.right - to.left;
+		const LONG toHeight = to.bottom - to.top;
+		const LONG dx = to.left - from.left;
+		const LONG dy = to.top - from.top;
+
+		WINDOWPLACEMENT placement{};
+		placement.length = sizeof(placement);
+		if (!GetWindowPlacement(hwnd, &placement)) {
+			return TRUE;
+		}
+
+		if (placement.showCmd == SW_SHOWMINIMIZED || placement.showCmd == SW_SHOWMAXIMIZED) {
+			// Where it goes when restored is what counts: a maximized window is maximized on the
+			// display its restored place is on.
+			OffsetRect(&placement.rcNormalPosition, dx, dy);
+			SetWindowPlacement(hwnd, &placement);
+			ctx->moved++;
+			return TRUE;
+		}
+
+		RECT rect{};
+		if (!GetWindowRect(hwnd, &rect)) {
+			return TRUE;
+		}
+		const UINT flags = SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS;
+		if (rect.left <= from.left && rect.top <= from.top && rect.right >= from.right && rect.bottom >= from.bottom) {
+			// It filled the old display (a game without a border): it fills the new one.
+			SetWindowPos(hwnd, nullptr, to.left, to.top, toWidth, toHeight, flags);
+		}
+		else {
+			LONG width = rect.right - rect.left;
+			LONG height = rect.bottom - rect.top;
+			if (width > toWidth) width = toWidth;
+			if (height > toHeight) height = toHeight;
+			LONG x = rect.left + dx;
+			LONG y = rect.top + dy;
+			if (x + width > to.right) x = to.right - width;
+			if (y + height > to.bottom) y = to.bottom - height;
+			if (x < to.left) x = to.left;
+			if (y < to.top) y = to.top;
+			SetWindowPos(hwnd, nullptr, x, y, width, height, flags);
+		}
+		ctx->moved++;
+		return TRUE;
+	}
+}
+
+int moveWindows(const wchar_t* fromDeviceName, const wchar_t* toDeviceName) {
+	MoveWindowsContext ctx{};
+	if (!currentDisplayRect(fromDeviceName, ctx.fromRect) || !currentDisplayRect(toDeviceName, ctx.toRect)) {
+		wprintf(L"[SUDOVDA] Cannot place %ls and %ls: no windows moved.\n", fromDeviceName, toDeviceName);
+		return 0;
+	}
+	ctx.from = MonitorFromRect(&ctx.fromRect, MONITOR_DEFAULTTONULL);
+	MONITORINFOEXW info{};
+	info.cbSize = sizeof(info);
+	if (!ctx.from || !GetMonitorInfoW(ctx.from, &info) || wcscmp(info.szDevice, fromDeviceName) != 0) {
+		wprintf(L"[SUDOVDA] %ls is not where its settings say: no windows moved.\n", fromDeviceName);
+		return 0;
+	}
+	EnumWindows(moveWindowToDisplay, (LPARAM)&ctx);
+	return ctx.moved;
+}
+
 std::wstring getPrimaryDisplay() {
 	DISPLAY_DEVICEW displayDevice;
 	displayDevice.cb = sizeof(DISPLAY_DEVICE);

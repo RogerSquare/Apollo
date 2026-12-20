@@ -29,6 +29,7 @@
 #include "platform/common.h"
 #include "rtsp.h"
 #include "utility.h"
+#include "uuid.h"
 
 #ifdef _WIN32
   #include "platform/windows/virtual_display.h"
@@ -180,6 +181,28 @@ namespace proc {
      */
     bool set_live_host_policy(const host_policy::settings_t &policy);
 
+    /**
+     * @brief Whether a client rejoining with this session asks for another size than the running
+     * app's virtual display has (fork). False without a virtual display.
+     */
+    bool wants_other_display_size(const rtsp_stream::launch_session_t &session);
+
+    /**
+     * @brief Give the running app a virtual display of the size a rejoining client asks for (fork).
+     *
+     * The driver offers a virtual display only the size it was made with and the common 16:9
+     * ones, so another shape (21:9, 32:9, 4:3) takes a new display: it is added, then the old
+     * one is removed. Only to be called with no client streaming.
+     *
+     * @return True when the display was replaced.
+     */
+    bool reshape_virtual_display(const rtsp_stream::launch_session_t &session);
+
+    /**
+     * @brief Width and height of the running app's virtual display, zeros when it has none (fork).
+     */
+    std::pair<std::uint32_t, std::uint32_t> virtual_display_size();
+
   private:
     /**
      * @brief Apply the host policy's display topology to the current virtual display (fork).
@@ -192,6 +215,16 @@ namespace proc {
     host_policy::settings_t _live_policy;  ///< What the session wants.
     host_policy::display_e _host_display = host_policy::display_e::stock;  ///< Currently applied (stock = none).
     bool _host_display_paused = false;  ///< Reverted by pause(), to be re-applied by resume().
+
+    // Fork: what the running app's virtual display was made with (see reshape_virtual_display).
+    // Written by execute() and reshape_virtual_display(), both with no client streaming. Plain
+    // numbers, not atomics: proc_t has to stay movable, and a reader a moment behind does no harm.
+    std::uint32_t _vdisplay_width = 0;
+    std::uint32_t _vdisplay_height = 0;
+    std::uint32_t _vdisplay_launch_width = 0;  ///< The size the app was launched at keeps the plain id.
+    std::uint32_t _vdisplay_launch_height = 0;
+    uuid_util::uuid_t _vdisplay_uuid {};
+    std::string _vdisplay_device_name;
     std::string _host_client_uuid;
     std::string _host_client_name;
 

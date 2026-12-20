@@ -28,6 +28,10 @@ namespace VDISPLAY {
 	// Fork: put deviceName at (0,0) and line every other active display up to its left,
 	// top-aligned and touching. Not saved to the Windows display database.
 	LONG arrangeOthersLeftOf(const wchar_t* deviceName);
+	// Fork: move the windows that sit on one display onto another: one that filled the first
+	// fills the second, a maximized one is maximized there, the rest keep their place and size
+	// as far as they fit. For replacing a display under a running game. Returns how many moved.
+	int moveWindows(const wchar_t* fromDeviceName, const wchar_t* toDeviceName);
 	std::wstring getPrimaryDisplay();
 	bool setPrimaryDisplay(const wchar_t* primaryDeviceName);
 	bool getDisplayHDRByName(const wchar_t* displayName);

@@ -283,6 +283,12 @@ namespace proc {
 
         memcpy(&launch_session->display_guid, &device_uuid, sizeof(GUID));
 
+        // Fork: kept for a client that rejoins asking for another size (reshape_virtual_display).
+        _vdisplay_uuid = device_uuid;
+        _vdisplay_device_name = device_name;
+        _vdisplay_launch_width = render_width;
+        _vdisplay_launch_height = render_height;
+
         int target_fps = launch_session->fps ? launch_session->fps : 60000;
 
         if (target_fps < 1000) {
@@ -324,6 +330,8 @@ namespace proc {
           // Set virtual_display to true when everything went fine
           this->virtual_display = true;
           this->display_name = platf::to_utf8(vdisplayName);
+          _vdisplay_width = render_width;
+          _vdisplay_height = render_height;
 
           // When using virtual display, we don't care which display user configured to use.
           // So we always set output_name to the newly created virtual display as a workaround for
@@ -633,6 +641,165 @@ namespace proc {
     _host_display_paused = false;
   }
 
+  /**
+   * @brief The size a session's virtual display is made at: what the client asked for, scaled
+   * as the app or the client wants, as execute() works it out.
+   */
+  static bool session_display_size(const rtsp_stream::launch_session_t &session, int app_scale_factor, std::uint32_t &width, std::uint32_t &height) {
+    if (session.width <= 0 || session.height <= 0) {
+      return false;
+    }
+    width = session.width;
+    height = session.height;
+
+    int scale_factor = app_scale_factor != 100 ? app_scale_factor : session.scale_factor;
+    if (scale_factor != 100 && scale_factor > 0) {
+      width *= ((float) scale_factor / 100);
+      height *= ((float) scale_factor / 100);
+      width &= ~1;
+      height &= ~1;
+    }
+    return width > 0 && height > 0;
+  }
+
+  std::pair<std::uint32_t, std::uint32_t> proc_t::virtual_display_size() {
+    if (!this->virtual_display) {
+      return {0, 0};
+    }
+    return {_vdisplay_width, _vdisplay_height};
+  }
+
+  bool proc_t::wants_other_display_size(const rtsp_stream::launch_session_t &session) {
+    std::uint32_t width = 0;
+    std::uint32_t height = 0;
+    if (!this->virtual_display || !_vdisplay_width || !session_display_size(session, _app.scale_factor, width, height)) {
+      return false;
+    }
+    return width != _vdisplay_width || height != _vdisplay_height;
+  }
+
+  bool proc_t::reshape_virtual_display(const rtsp_stream::launch_session_t &session) {
+#ifdef _WIN32
+    std::uint32_t width = 0;
+    std::uint32_t height = 0;
+    if (!wants_other_display_size(session) || !session_display_size(session, _app.scale_factor, width, height)) {
+      return false;
+    }
+    if (!_launch_session || !_launch_session->virtual_display || vDisplayDriverStatus != VDISPLAY::DRIVER_STATUS::OK) {
+      return false;
+    }
+
+    std::lock_guard host_lg {host_mutex};
+
+    BOOST_LOG(info) << "Virtual Display: ["sv << session.device_name << "] rejoined asking for "sv << width << 'x' << height
+                    << ", the display is "sv << _vdisplay_width << 'x' << _vdisplay_height << ". Replacing it."sv;
+
+    // With the host policy's topology in force the old display can be the only active one.
+    // Give the desk its displays back first, as pause() does, so Windows always has one to
+    // move windows to; resume() then applies the policy to the new display.
+    if (_host_display != host_policy::display_e::stock && !_host_display_paused) {
+      BOOST_LOG(info) << "Host policy: restoring display topology before the display is replaced"sv;
+      display_device::revert_configuration_now();
+      _host_display_paused = true;
+    }
+
+    int target_fps = session.fps ? session.fps : 60000;
+    if (target_fps < 1000) {
+      target_fps *= 1000;
+    }
+    if (config::video.double_refreshrate) {
+      target_fps *= 2;
+    }
+
+    // Each size is a display of its own to Windows, so what it remembers about one (scaling,
+    // position) is not applied to another. The size the app was launched at keeps the plain id.
+    auto uuid = _vdisplay_uuid;
+    if (width != _vdisplay_launch_width || height != _vdisplay_launch_height) {
+      uuid.b64[1] ^= (((std::uint64_t) width << 32) | height) * 0x9E3779B97F4A7C15ULL;
+    }
+    GUID guid;
+    memcpy(&guid, &uuid, sizeof(GUID));
+    const GUID old_guid = _launch_session->display_guid;
+    if (memcmp(&guid, &old_guid, sizeof(GUID)) == 0) {
+      return false;
+    }
+
+    const auto old_name = this->display_name;
+    const bool hdr_was_on = !old_name.empty() && VDISPLAY::getDisplayHDRByName(platf::from_utf8(old_name).c_str());
+
+    if (!config::video.adapter_name.empty()) {
+      VDISPLAY::setRenderAdapterByName(platf::from_utf8(config::video.adapter_name));
+    }
+
+    std::wstring new_name = VDISPLAY::createVirtualDisplay(
+      uuid.string().c_str(),
+      _vdisplay_device_name.c_str(),
+      width,
+      height,
+      target_fps,
+      guid
+    );
+    if (new_name.empty()) {
+      // It may have been made all the same. Do not leave a second display behind.
+      VDISPLAY::removeVirtualDisplay(guid);
+      BOOST_LOG(warning) << "Virtual Display: the new display could not be made; keeping the old one."sv;
+      return false;
+    }
+
+    VDISPLAY::changeDisplaySettings(new_name.c_str(), width, height, target_fps);
+    if (config::video.isolated_virtual_display_option == true) {
+      VDISPLAY::changeDisplaySettings2(new_name.c_str(), width, height, target_fps, true);
+    }
+
+    // Take the windows on the old display along, the game above all. Left to itself Windows
+    // puts them on the primary display, which at this point is the desk's monitor.
+    if (!old_name.empty()) {
+      int moved = VDISPLAY::moveWindows(platf::from_utf8(old_name).c_str(), new_name.c_str());
+      BOOST_LOG(info) << "Virtual Display: moved "sv << moved << " window(s) to the new display"sv;
+      // Moves are asked for, not waited on, so that a busy program cannot hold this up.
+      std::this_thread::sleep_for(300ms);
+    }
+
+    // The old one goes only now, with the new one up.
+    if (!VDISPLAY::removeVirtualDisplay(old_guid)) {
+      BOOST_LOG(warning) << "Virtual Display: the old display could not be removed."sv;
+    }
+
+    _launch_session->display_guid = guid;
+    this->display_name = platf::to_utf8(new_name);
+    config::video.output_name = display_device::map_display_name(this->display_name);
+    _vdisplay_width = width;
+    _vdisplay_height = height;
+    if (!mode_changed_display.empty()) {
+      mode_changed_display = this->display_name;
+    }
+
+    if (_host_display == host_policy::display_e::stock) {
+      // As execute() does without a host policy.
+      display_device::configure_display(config::video, session);
+      display_device::reset_persistence();
+    }
+
+    if (hdr_was_on) {
+      // As at launch: Windows does not take HDR on a display that has just appeared.
+      auto hdr_thread = std::thread([name = new_name]() {
+        std::this_thread::sleep_for(1s);
+        if (VDISPLAY::setDisplayHDRByName(name.c_str(), true)) {
+          BOOST_LOG(info) << "HDR enabled for the new display"sv;
+        } else {
+          BOOST_LOG(info) << "HDR enable failed for the new display"sv;
+        }
+      });
+      hdr_thread.detach();
+    }
+
+    BOOST_LOG(info) << "Virtual Display: now "sv << width << 'x' << height << " at "sv << this->display_name;
+    return true;
+#else
+    return false;
+#endif
+  }
+
   std::optional<proc_t::host_status_t> proc_t::host_status() {
     // Status is polled by the tray app and Handoff. A topology change can hold host_mutex for
     // seconds, so don't wait for it: answer with the last snapshot instead.
@@ -936,6 +1103,8 @@ namespace proc {
     mode_changed_display.clear();
     _launch_session.reset();
     virtual_display = false;
+    _vdisplay_width = 0;
+    _vdisplay_height = 0;
     allow_client_commands = false;
 
     if (_saved_input_config) {
