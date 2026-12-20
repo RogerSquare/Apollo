@@ -60,6 +60,12 @@ function Get-Device([string]$hardwareId) {
     if ($found.Count -eq 0) { return 'absent' }
     return (($found | ForEach-Object { '{0} [{1}{2}]' -f $_.FriendlyName, $_.Status, $(if ($_.Problem -and $_.Problem -ne 'CM_PROB_NONE') { ' ' + $_.Problem } else { '' }) }) -join '; ')
 }
+function Read-Lines([string]$path) {
+    # Get-Content, because it can read a log its writer still has open. Each line is copied
+    # into a plain string: as read, lines carry their file's details, and those made the first
+    # report 237 MB.
+    return @(Get-Content $path -ErrorAction SilentlyContinue | ForEach-Object { "$_" })
+}
 function Get-Listing([string]$dir) {
     if (-not (Test-Path $dir)) { return @() }
     return @(Get-ChildItem $dir -ErrorAction SilentlyContinue | ForEach-Object { $_.Name })
@@ -102,6 +108,28 @@ function Get-Snapshot {
 }
 
 $report = [ordered]@{}
+# Where the test has got to, in a file nothing holds open, so that a run that sticks can still
+# be read from outside.
+$progress = Join-Path $Out 'progress.txt'
+function Note([string]$m) { Add-Content -Path $progress -Value ("[{0}] {1}" -f (Get-Date -Format 'HH:mm:ss'), $m) }
+function Invoke-Bounded([string]$label, [string]$file, [string[]]$arguments, [int]$seconds) {
+    # Never waited for without a limit: Start-Process -Wait also waits for everything the
+    # program started, and one lingering child kept the second run of this test going until
+    # the lab's own limit cut it off with nothing to show. On a timeout the programs started
+    # since are listed, which is what says who is still there.
+    $from = Get-Date
+    Note "$label starting"
+    $p = Start-Process $file -ArgumentList $arguments -PassThru
+    $null = $p.Handle
+    if ($p.WaitForExit($seconds * 1000)) {
+        Note ("$label finished with exit code {0} after {1} s" -f $p.ExitCode, [int]((Get-Date) - $from).TotalSeconds)
+        return $p.ExitCode
+    }
+    Note "$label did not finish within $seconds s"
+    $script:report["${label}StillRunning"] = @(Get-CimInstance Win32_Process | Where-Object { $_.CreationDate -ge $from } | ForEach-Object {
+        '{0} pid {1} parent {2}: {3}' -f $_.Name, $_.ProcessId, $_.ParentProcessId, $(if ($_.CommandLine) { $_.CommandLine.Substring(0, [Math]::Min(220, $_.CommandLine.Length)) } else { '' }) })
+    return 'timed out'
+}
 $os = Get-CimInstance Win32_OperatingSystem
 $report.windows = '{0} build {1}' -f $os.Caption, $os.BuildNumber
 $report.setupFile = '{0} ({1:N1} MB)' -f (Split-Path $Setup -Leaf), ((Get-Item $Setup).Length / 1MB)
@@ -109,8 +137,7 @@ $report.thisJobElevated = [LabToken]::Elevated($PID)
 $report.before = Get-Snapshot
 
 $started = Get-Date
-$p = Start-Process $Setup -ArgumentList '/S' -Wait -PassThru
-$report.installExitCode = $p.ExitCode
+$report.installExitCode = Invoke-Bounded 'install' $Setup @('/S') 240
 $report.installSeconds = [int]((Get-Date) - $started).TotalSeconds
 
 # Give the service, the web console and the tray up to a minute to come up.
@@ -119,10 +146,11 @@ foreach ($try in 1..30) {
     Start-Sleep -Seconds 2
 }
 Start-Sleep -Seconds 5
+Note 'looking at the PC after the install'
 $report.afterInstall = Get-Snapshot
 
 $conf = Join-Path $InstallDir "config\$FileStem.conf"
-$report.settings = if (Test-Path $conf) { @(Get-Content $conf) } else { @() }
+$report.settings = if (Test-Path $conf) { Read-Lines $conf } else { @() }
 $appsFile = Join-Path $InstallDir 'config\apps.json'
 if (Test-Path $appsFile) {
     try { $report.apps = @((Get-Content $appsFile -Raw | ConvertFrom-Json).apps | ForEach-Object { $_.name }) } catch { $report.apps = @("unreadable: $_") }
@@ -130,12 +158,12 @@ if (Test-Path $appsFile) {
 $hostLog = Join-Path $InstallDir "config\$FileStem.log"
 if (Test-Path $hostLog) {
     Copy-Item $hostLog (Join-Path $Out 'host.log') -Force
-    $lines = @(Get-Content $hostLog)
+    $lines = Read-Lines $hostLog
     $report.hostLogFirstLine = $lines | Select-Object -First 1
     $report.hostLogProblems = @($lines | Where-Object { $_ -match '\]: (Fatal|Error):' } | Select-Object -First 25)
 }
 $trayLog = Join-Path $env:LOCALAPPDATA "$Name\$FileStem-tray.log"
-if (Test-Path $trayLog) { Copy-Item $trayLog (Join-Path $Out 'tray.log') -Force; $report.trayLog = @(Get-Content $trayLog | Select-Object -First 15) }
+if (Test-Path $trayLog) { Copy-Item $trayLog (Join-Path $Out 'tray.log') -Force; $report.trayLog = @(Read-Lines $trayLog | Select-Object -First 15) }
 $svcLog = Join-Path $env:SystemRoot "Temp\$FileStem-service.log"
 if (Test-Path $svcLog) { Copy-Item $svcLog (Join-Path $Out 'service.log') -Force }
 
@@ -144,14 +172,15 @@ if (-not $SkipUninstall) {
     if (Test-Path $uninstall) {
         $started = Get-Date
         # "_?=" keeps the uninstaller in place so that it can be waited for.
-        $u = Start-Process $uninstall -ArgumentList '/S', "_?=$InstallDir" -Wait -PassThru
-        $report.uninstallExitCode = $u.ExitCode
+        $report.uninstallExitCode = Invoke-Bounded 'uninstall' $uninstall @('/S', "_?=$InstallDir") 180
         $report.uninstallSeconds = [int]((Get-Date) - $started).TotalSeconds
         Start-Sleep -Seconds 5
+        Note 'looking at the PC after the uninstall'
         $report.afterUninstall = Get-Snapshot
     } else {
         $report.uninstallExitCode = 'no Uninstall.exe'
     }
 }
 
+Note 'writing the report'
 [IO.File]::WriteAllText((Join-Path $Out 'report.json'), ($report | ConvertTo-Json -Depth 6), (New-Object Text.UTF8Encoding $false))

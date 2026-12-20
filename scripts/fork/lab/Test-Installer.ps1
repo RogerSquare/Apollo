@@ -29,6 +29,8 @@ if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administra
 
 $logFile = Join-Path $Root 'test-installer.log'
 function Log($m) { $line = "[{0}] {1}" -f (Get-Date -Format s), $m; Write-Host $line; Add-Content $logFile $line }
+# First thing, so that a run that got its admin rights can be told from a prompt nobody answered.
+Log 'Started with admin rights'
 
 try {
     $Setup = (Resolve-Path $Setup).Path
