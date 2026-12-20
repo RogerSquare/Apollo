@@ -17,7 +17,10 @@ set(BRAND_SERVICE_NAME "PythiaHostService")  # the Windows service
 set(BRAND_FILE_STEM "pythia-host")           # pythia-host.conf, pythia-host.log, pythia-host-state.json
 set(BRAND_DATA_DIR "Pythia Host")            # under %ProgramData%, %LOCALAPPDATA% and %TEMP%
 set(BRAND_FIREWALL_RULE "Pythia Host")
+set(BRAND_TRAY_EXE "PythiaHostTray")          # tray/PythiaHostTray.exe; the tray's own names are in tray/ApolloTray/Brand.cs
+set(BRAND_RUN_VALUE "Pythia Host")           # the tray's autostart entry, as Brand.cs has it
 set(BRAND_VENDOR "Pythia")
+set(BRAND_VERSION "0.1.0")                   # Pythia Host's own version: the programs, the installer, Windows' list of apps
 set(BRAND_WEBSITE "https://github.com/RogerSquare/Apollo")
 set(BRAND_ISSUE_URL "https://github.com/RogerSquare/Apollo/issues")
 
@@ -27,6 +30,13 @@ set(BRAND_LEGACY_SERVICE_NAME "ApolloService")
 set(BRAND_LEGACY_FIREWALL_RULE "Apollo")
 set(BRAND_LEGACY_FILE_STEM "sunshine")       # sunshine.conf, sunshine.log, sunshine_state.json
 set(BRAND_LEGACY_TOKEN_DIR "ApolloFork")     # %ProgramData%\ApolloFork\api.token
+
+# The version, unless the build gives one of its own (a release build does). Without either the
+# tree would call itself 0.0.0.<commit>, which is what the first installer showed in Windows.
+if(NOT DEFINED ENV{BUILD_VERSION} OR "$ENV{BUILD_VERSION}" STREQUAL "")
+    set(ENV{BRANCH} "main")
+    set(ENV{BUILD_VERSION} "${BRAND_VERSION}")
+endif()
 
 configure_file("${CMAKE_SOURCE_DIR}/src/branding.h.in" "${CMAKE_BINARY_DIR}/generated/branding.h" @ONLY)
 include_directories("${CMAKE_BINARY_DIR}/generated")

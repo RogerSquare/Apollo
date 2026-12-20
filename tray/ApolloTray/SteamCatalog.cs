@@ -34,18 +34,18 @@ public sealed class SteamCatalog
     const string LegacySourceKey = "playhouse-source";
     const string LegacyLibraryKey = "playhouse-library";
     const string SettingsKey = Brand.SettingsKey;
-    const string DefaultCloseScript = Brand.InstallFolder + @"\scripts\close-steam-game.ps1";
+    static readonly string DefaultCloseScript = Path.Combine(Brand.InstallFolder, "scripts", "close-steam-game.ps1");
 
     /// <summary>Names of the games we manage and their Steam app ids, as of the last look at Apollo.</summary>
     public IReadOnlyDictionary<string, int> ManagedByName { get; private set; } = new Dictionary<string, int>();
 
-    /// <summary>Off until the owner turns it on from the tray menu.</summary>
+    /// <summary>On unless turned off from the tray menu: a PC with Steam shows its games on devices.</summary>
     public static bool Enabled
     {
         get
         {
             using var k = Registry.CurrentUser.OpenSubKey(SettingsKey);
-            return k?.GetValue("SteamCatalog") is int v && v != 0;
+            return k?.GetValue("SteamCatalog") is not int v || v != 0;
         }
         set
         {
