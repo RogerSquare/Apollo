@@ -352,6 +352,12 @@ namespace video {
 
   extern int active_hevc_mode;
   extern int active_av1_mode;
+
+  /**
+   * @brief Fork: the encoder the last probe chose ("nvenc", "quicksync", "amdvce", "software"...),
+   *        empty when none worked or none has been tried yet.
+   */
+  std::string_view active_encoder_name();
   extern bool last_encoder_probe_supported_ref_frames_invalidation;
   extern std::array<bool, 3> last_encoder_probe_supported_yuv444_for_codec;  // 0 - H.264, 1 - HEVC, 2 - AV1
 

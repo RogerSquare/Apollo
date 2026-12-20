@@ -40,6 +40,7 @@ public partial class App : Application
 
     const string ShowEvent = @"Local\" + Brand.Token + ".Show";
     const string MenuEvent = @"Local\" + Brand.Token + ".Menu";
+    const string SetupEvent = @"Local\" + Brand.Token + ".Setup";
     const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
     const string RunValue = Brand.RunValue;
 
@@ -47,6 +48,37 @@ public partial class App : Application
     {
         base.OnStartup(e);
         var wantMenu = Array.IndexOf(e.Args, "--menu") >= 0;
+        // --setup opens the setup window, in the running tray when there is one. --setup=play
+        // (or games, pair, ready) opens it at that step, which is how the steps after the first
+        // are reached on a test PC whose graphics card stops the first.
+        SetupWindow.Page? wantSetup = null;
+        foreach (var a in e.Args)
+        {
+            if (a == "--setup") wantSetup = SetupWindow.Page.Check;
+            else if (a.StartsWith("--setup=", StringComparison.Ordinal) && Enum.TryParse<SetupWindow.Page>(a["--setup=".Length..], true, out var asked)) wantSetup = asked;
+        }
+        // Hidden, all three for testing; none shows a window or changes anything on the PC.
+        // --setup-shots <folder> draws every screen of the setup window into pictures;
+        // --setup-selftest <file> puts the window through its steps against made-up PCs;
+        // --check-pc <file> writes what the first setup screen would say about this PC.
+        if (ArgAfter(e.Args, "--setup-shots") is string shots)
+        {
+            // WPF draws nothing while the session has no display (signed in but disconnected,
+            // as a PC reached remotely often is). The pictures are wanted all the same.
+            AppContext.SetSwitch("Switch.System.Windows.Media.ShouldRenderEvenWhenNoDisplayDevicesAreAvailable", true);
+            RunThenExit(() => SetupShots.RunAsync(shots), shots + @"\error.txt");
+            return;
+        }
+        if (ArgAfter(e.Args, "--setup-selftest") is string selfTest)
+        {
+            RunThenExit(async () => Environment.ExitCode = await SetupSelfTest.RunAsync(selfTest), selfTest + ".error.txt");
+            return;
+        }
+        if (ArgAfter(e.Args, "--check-pc") is string checkFile)
+        {
+            RunThenExit(() => WriteCheckAsync(checkFile), checkFile + ".error.txt");
+            return;
+        }
         // Hidden: --pause-media pauses what's playing, as a game start would, then exits (testing).
         if (Array.IndexOf(e.Args, "--pause-media") >= 0)
         {
@@ -65,13 +97,15 @@ public partial class App : Application
         if (!first)
         {
             // Launching again (Start menu, shortcut) pops the running instance's flyout instead.
-            try { EventWaitHandle.OpenExisting(wantMenu ? MenuEvent : ShowEvent).Set(); } catch { }
+            try { EventWaitHandle.OpenExisting(wantSetup != null ? $"{SetupEvent}.{wantSetup}" : wantMenu ? MenuEvent : ShowEvent).Set(); } catch { }
             Shutdown();
             return;
         }
 
         DispatcherUnhandledException += (_, ex) => { Log.Error("Unhandled", ex.Exception); ex.Handled = true; };
         TaskScheduler.UnobservedTaskException += (_, ex) => { Log.Error("Unobserved task", ex.Exception); ex.SetObserved(); };
+        // Asked before anything is carried over or logged, since both leave what this looks for.
+        var firstStart = !IsDevBuild && SetupState.FirstStartForThisAccount();
         // Before anything reads a setting or a stored file: bring them over from before the rename.
         var adopted = IsDevBuild ? "" : Brand.AdoptLegacy();
         Log.Info($"{Brand.Name} tray {typeof(App).Assembly.GetName().Version} starting");
@@ -90,6 +124,8 @@ public partial class App : Application
         _tray.RightClick += () => Dispatcher.Invoke(ShowMenu);
         ListenForSignal(ShowEvent, () => _flyout.Toggle());
         ListenForSignal(MenuEvent, ShowMenu);
+        foreach (var page in Enum.GetValues<SetupWindow.Page>())
+            ListenForSignal($"{SetupEvent}.{page}", () => OpenSetup(page, "asked for"));
 
         _poll = new DispatcherTimer(TimeSpan.FromSeconds(2), DispatcherPriority.Background, (_, _) =>
         {
@@ -105,10 +141,75 @@ public partial class App : Application
         UpdateTray();
         _ = PollAsync();
 
+        // A Windows account that has not had the tray before is walked through setting up. One
+        // that has is not interrupted: the window is in the menu.
+        if (firstStart || wantSetup != null)
+            Dispatcher.BeginInvoke(() => OpenSetup(wantSetup, firstStart ? "first start" : "asked for"), DispatcherPriority.ApplicationIdle);
+
         // Hidden: --show-on=\\.\DISPLAYn opens the flyout as a connection would (placement testing).
         foreach (var a in e.Args)
             if (a.StartsWith("--show-on=", StringComparison.Ordinal))
                 Dispatcher.BeginInvoke(() => _flyout.ShowOnConnect(a["--show-on=".Length..]), DispatcherPriority.ApplicationIdle);
+    }
+
+    static string? ArgAfter(string[] args, string name)
+    {
+        var at = Array.IndexOf(args, name);
+        return at >= 0 && at + 1 < args.Length ? args[at + 1] : null;
+    }
+
+    /// <summary>For the testing modes: do the work on this thread, say why if it fails, and leave.</summary>
+    void RunThenExit(Func<Task> work, string errorFile)
+    {
+        Dispatcher.BeginInvoke(async () =>
+        {
+            try { await work(); }
+            catch (Exception ex)
+            {
+                Environment.ExitCode = 2;
+                try { File.WriteAllText(errorFile, ex.ToString()); } catch { }
+            }
+            Shutdown();
+        });
+    }
+
+    /// <summary>What the first setup screen would say about this PC, as text. Reads only.</summary>
+    static async Task WriteCheckAsync(string file)
+    {
+        using var api = new ApolloApi();
+        var host = await api.GetHostAsync();
+        var cards = await PcCheck.GraphicsCardsAsync();
+        var net = PcCheck.Network(host.Info?.Address);
+        var steam = PcCheck.Steam();
+        var report = PcCheck.Build(host, cards, net, steam, Environment.OSVersion.Version.Build);
+        var lines = new List<string>
+        {
+            $"host reachable: {host.Reachable}; says what it encodes: {host.Info != null}",
+            host.Info is { } i ? $"host: encoder={i.Encoder} hardware={i.Hardware} hevc={i.Hevc} av1={i.Av1} hdr={i.Hdr} virtual display={i.VirtualDisplay} devices={i.Devices.Count} waiting={i.PairingWaiting}" : "host: -",
+            $"display adapters: {string.Join(" | ", cards)}",
+            $"network: connected={net.Connected} wireless={net.Wireless} speed={net.BitsPerSecond}",
+            $"steam: installed={steam.Installed} signed in={steam.SignedIn} games={steam.Games} key stored={steam.HasKey} owned={steam.Owned} not installed={steam.NotInstalled}",
+            $"desk sound control present: {PcCheck.HandoffPresent()}",
+            $"first start for this account: {SetupState.FirstStartForThisAccount()}",
+            "",
+        };
+        lines.AddRange(report.Rows.Select(r => $"[{r.State}] {r.Title}: {r.Detail}  ({r.Badge})"));
+        lines.Add(report.Stop == null ? "may go on" : $"STOP: {report.Stop}");
+        File.WriteAllLines(file, lines);
+    }
+
+    /// <param name="page">The step to open at. Null: the first, or wherever a window that is already open is.</param>
+    void OpenSetup(SetupWindow.Page? page = null, string why = "menu")
+    {
+        Log.Info($"Setup window: {page?.ToString() ?? "open"} ({why})");
+        SetupWindow.Open(
+            new LiveSetupBackend(_api, () => StartsWithWindows, () =>
+            {
+                _librarySent = null;
+                _ = PublishLibraryAsync();
+            }),
+            () => _ = PollAsync(),
+            page);
     }
 
     async Task PollAsync()
@@ -360,6 +461,7 @@ public partial class App : Application
             NativeMenu.Item.Separator,
         };
         if (s.Live) items.Add(new("Disconnect", () => _ = EndAsync()));
+        items.Add(new("Setup\u2026", () => OpenSetup()));
         items.Add(new("Open the web console", () => Process.Start(new ProcessStartInfo(ApolloApi.WebUi) { UseShellExecute = true })));
         items.Add(new("Show when a device connects", () => ShowOnConnect = !ShowOnConnect, Checked: ShowOnConnect, Radio: false));
         items.Add(new("Pause media when a game starts", () => GameMediaPause.Enabled = !GameMediaPause.Enabled,
@@ -371,11 +473,8 @@ public partial class App : Application
             _ = PollAsync();
         }, Checked: SteamCatalog.Enabled, Radio: false));
         // The owner's whole Steam library, for the games that are not installed: needs their key.
-        items.Add(new("Steam library key…", () => SteamKeyWindow.Open(() =>
-        {
-            _librarySent = null;
-            _ = PublishLibraryAsync();
-        })));
+        // That step lives in the setup window.
+        items.Add(new("Steam library key\u2026", () => OpenSetup(SetupWindow.Page.Games)));
         if (!IsDevBuild) items.Add(new("Start with Windows", () => SetStartWithWindows(!StartsWithWindows), Checked: StartsWithWindows, Radio: false));
         items.Add(NativeMenu.Item.Separator);
         items.Add(new("Quit", Quit));

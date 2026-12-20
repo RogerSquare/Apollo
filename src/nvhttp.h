@@ -10,6 +10,7 @@
 #include <vector>
 #include <chrono>
 #include <list>
+#include <optional>
 
 // lib includes
 #include <boost/property_tree/ptree.hpp>
@@ -126,6 +127,13 @@ namespace nvhttp {
      * @brief used as a security measure to prevent out of order calls
      */
     PAIR_PHASE last_phase = PAIR_PHASE::NONE;
+
+    /**
+     * @brief Fork: the rights the device gets when this pairing completes, when whoever typed
+     *        the PIN chose them. Empty: the usual rule (everything for the first device,
+     *        view and list for the rest).
+     */
+    std::optional<crypto::PERM> granted_perm = {};
   };
 
   /**
@@ -194,7 +202,25 @@ namespace nvhttp {
    * bool pin_status = nvhttp::pin("1234", "laptop");
    * @examples_end
    */
-  bool pin(std::string pin, std::string name);
+  bool pin(std::string pin, std::string name, std::optional<crypto::PERM> perm = std::nullopt);
+
+  /**
+   * @brief Fork: pairings a device has started and that wait for their PIN to be typed here.
+   */
+  struct pairing_waiting_t {
+    int count = 0;
+    std::string name;  ///< The name the device that asked last gave for itself.
+    int seconds = 0;  ///< How long ago that was. A device that gave up is never heard from again.
+  };
+  pairing_waiting_t pairing_waiting();
+
+  /**
+   * @brief Fork: what a device needs to play: see the list, start and view games, and every
+   *        kind of input. Not the clipboard, files or server commands.
+   */
+  constexpr crypto::PERM PERM_PLAY = static_cast<crypto::PERM>(
+    static_cast<uint32_t>(crypto::PERM::_all_inputs) | static_cast<uint32_t>(crypto::PERM::_all_actions)
+  );
 
   std::string request_otp(const std::string& passphrase, const std::string& deviceName);
 

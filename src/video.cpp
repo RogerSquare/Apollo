@@ -1047,6 +1047,12 @@ namespace video {
   static encoder_t *chosen_encoder;
   int active_hevc_mode;
   int active_av1_mode;
+
+  std::string_view active_encoder_name() {
+    // Read from another thread than the one that probes: one pointer, and encoders live for ever.
+    const auto *encoder = chosen_encoder;
+    return encoder ? encoder->name : std::string_view {};
+  }
   bool last_encoder_probe_supported_ref_frames_invalidation = false;
   std::array<bool, 3> last_encoder_probe_supported_yuv444_for_codec = {
     true,

@@ -1,0 +1,455 @@
+<Window x:Class="ApolloTray.SetupWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Pythia Host" Width="600" Height="700" ResizeMode="CanMinimize"
+        WindowStartupLocation="CenterScreen" ShowInTaskbar="True" ThemeMode="Dark"
+        Background="#141310" Foreground="#EFE9DA" FontSize="14"
+        FontFamily="Segoe UI Variable Text, Segoe UI" UseLayoutRounding="True">
+    <!-- The product's own look, the same in a light and a dark Windows: black and gold. -->
+    <Window.Resources>
+        <SolidColorBrush x:Key="Bg" Color="#141310"/>
+        <SolidColorBrush x:Key="Panel" Color="#1E1C16"/>
+        <SolidColorBrush x:Key="PanelOn" Color="#242017"/>
+        <SolidColorBrush x:Key="Foot" Color="#191712"/>
+        <SolidColorBrush x:Key="Line" Color="#322E23"/>
+        <SolidColorBrush x:Key="LineOver" Color="#4C4634"/>
+        <SolidColorBrush x:Key="Ink" Color="#EFE9DA"/>
+        <SolidColorBrush x:Key="Dim" Color="#A59D8A"/>
+        <SolidColorBrush x:Key="Gold" Color="#D8B04A"/>
+        <SolidColorBrush x:Key="Good" Color="#7FC08A"/>
+        <SolidColorBrush x:Key="Warn" Color="#E0A03C"/>
+        <SolidColorBrush x:Key="Stop" Color="#EC8A7D"/>
+
+        <Style x:Key="Focus">
+            <Setter Property="Control.Template">
+                <Setter.Value>
+                    <ControlTemplate>
+                        <Rectangle Margin="-3" RadiusX="9" RadiusY="9" Stroke="{StaticResource Gold}" StrokeThickness="1.5" SnapsToDevicePixels="True"/>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="Title" TargetType="TextBlock">
+            <Setter Property="FontFamily" Value="Segoe UI Variable Display, Segoe UI"/>
+            <Setter Property="FontSize" Value="23"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+        </Style>
+        <Style x:Key="Label" TargetType="TextBlock">
+            <Setter Property="Foreground" Value="{StaticResource Dim}"/>
+            <Setter Property="FontSize" Value="14"/>
+            <Setter Property="TextWrapping" Value="Wrap"/>
+        </Style>
+        <Style x:Key="Detail" TargetType="TextBlock">
+            <Setter Property="Foreground" Value="{StaticResource Dim}"/>
+            <Setter Property="FontSize" Value="12.5"/>
+            <Setter Property="TextWrapping" Value="Wrap"/>
+            <Setter Property="Margin" Value="0,2,0,0"/>
+        </Style>
+        <Style x:Key="Card" TargetType="Border">
+            <Setter Property="Background" Value="{StaticResource Panel}"/>
+            <Setter Property="BorderBrush" Value="{StaticResource Line}"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="CornerRadius" Value="8"/>
+            <Setter Property="Padding" Value="14,11"/>
+            <Setter Property="Margin" Value="0,0,0,8"/>
+        </Style>
+        <Style x:Key="StepNumber" TargetType="TextBlock">
+            <Setter Property="Foreground" Value="{StaticResource Gold}"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Width" Value="20"/>
+            <Setter Property="VerticalAlignment" Value="Top"/>
+        </Style>
+
+        <Style x:Key="Primary" TargetType="Button">
+            <Setter Property="Foreground" Value="#141310"/>
+            <Setter Property="Background" Value="{StaticResource Gold}"/>
+            <Setter Property="BorderBrush" Value="{StaticResource Gold}"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="FontSize" Value="14"/>
+            <Setter Property="Padding" Value="18,7"/>
+            <Setter Property="MinWidth" Value="72"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="FocusVisualStyle" Value="{StaticResource Focus}"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Bd" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="1" CornerRadius="6" Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="#E6C465"/>
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="#C29C3C"/>
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter TargetName="Bd" Property="Opacity" Value="0.35"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="Secondary" TargetType="Button">
+            <Setter Property="Foreground" Value="{StaticResource Ink}"/>
+            <Setter Property="Background" Value="{StaticResource Panel}"/>
+            <Setter Property="BorderBrush" Value="{StaticResource Line}"/>
+            <Setter Property="FontSize" Value="14"/>
+            <Setter Property="Padding" Value="16,7"/>
+            <Setter Property="MinWidth" Value="64"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="FocusVisualStyle" Value="{StaticResource Focus}"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Bd" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="1" CornerRadius="6" Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="#2A261D"/>
+                                <Setter TargetName="Bd" Property="BorderBrush" Value="{StaticResource LineOver}"/>
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="#17150F"/>
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter TargetName="Bd" Property="Opacity" Value="0.4"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- A plain-text button, for the small things said inside a row. -->
+        <Style x:Key="Quiet" TargetType="Button">
+            <Setter Property="Foreground" Value="{StaticResource Gold}"/>
+            <Setter Property="FontSize" Value="12.5"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="FocusVisualStyle" Value="{StaticResource Focus}"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border Background="Transparent" Padding="2,1">
+                            <TextBlock x:Name="T" Text="{TemplateBinding Content}"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="T" Property="TextDecorations" Value="Underline"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- One of two answers: a card that takes a gold outline when it is the chosen one. -->
+        <Style x:Key="Choice" TargetType="RadioButton">
+            <Setter Property="Foreground" Value="{StaticResource Ink}"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="FocusVisualStyle" Value="{StaticResource Focus}"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="RadioButton">
+                        <Border x:Name="Bd" Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}"
+                                BorderThickness="1.5" CornerRadius="8" Padding="13,11" MinHeight="72">
+                            <ContentPresenter/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="BorderBrush" Value="{StaticResource LineOver}"/>
+                            </Trigger>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="Bd" Property="BorderBrush" Value="{StaticResource Gold}"/>
+                                <Setter TargetName="Bd" Property="Background" Value="{StaticResource PanelOn}"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- One digit of the code the headset shows. -->
+        <Style x:Key="Digit" TargetType="TextBox">
+            <Setter Property="Width" Value="50"/>
+            <Setter Property="Height" Value="60"/>
+            <Setter Property="Margin" Value="0,0,10,0"/>
+            <Setter Property="MaxLength" Value="1"/>
+            <Setter Property="FontSize" Value="26"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="TextAlignment" Value="Center"/>
+            <Setter Property="Foreground" Value="{StaticResource Ink}"/>
+            <Setter Property="CaretBrush" Value="{StaticResource Gold}"/>
+            <Setter Property="SelectionBrush" Value="{StaticResource Gold}"/>
+            <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+            <Setter Property="InputScope" Value="Number"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="TextBox">
+                        <Border x:Name="Bd" Background="{StaticResource Bg}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="8">
+                            <Grid>
+                                <ScrollViewer x:Name="PART_ContentHost" VerticalAlignment="Center" Margin="0,0,0,2"/>
+                                <Border x:Name="Bar" Height="2" Margin="7,0,7,5" VerticalAlignment="Bottom" CornerRadius="1" Background="{StaticResource Gold}"/>
+                            </Grid>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="Text" Value="">
+                                <Setter TargetName="Bar" Property="Background" Value="Transparent"/>
+                            </Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                <Setter TargetName="Bd" Property="BorderBrush" Value="{StaticResource Gold}"/>
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter TargetName="Bd" Property="Opacity" Value="0.5"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- The key is typed or pasted here and never shown. -->
+        <Style x:Key="Secret" TargetType="PasswordBox">
+            <Setter Property="Height" Value="36"/>
+            <Setter Property="Padding" Value="10,0"/>
+            <Setter Property="FontSize" Value="14"/>
+            <Setter Property="Foreground" Value="{StaticResource Ink}"/>
+            <Setter Property="CaretBrush" Value="{StaticResource Gold}"/>
+            <Setter Property="SelectionBrush" Value="{StaticResource Gold}"/>
+            <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+            <Setter Property="VerticalContentAlignment" Value="Center"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="PasswordBox">
+                        <Border x:Name="Bd" Background="{StaticResource Bg}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="6">
+                            <ScrollViewer x:Name="PART_ContentHost" VerticalAlignment="Center" Margin="{TemplateBinding Padding}"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                <Setter TargetName="Bd" Property="BorderBrush" Value="{StaticResource Gold}"/>
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter TargetName="Bd" Property="Opacity" Value="0.5"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </Window.Resources>
+
+    <Grid x:Name="Root" Background="{StaticResource Bg}">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <ScrollViewer VerticalScrollBarVisibility="Auto" Focusable="False">
+            <Grid Margin="28,24,28,16">
+
+                <!-- 1 · Checking this PC -->
+                <StackPanel x:Name="PageCheck">
+                    <TextBlock Style="{StaticResource Title}" Text="Checking this PC"/>
+                    <StackPanel x:Name="CheckRows" Margin="0,16,0,0"/>
+                    <Border x:Name="StopBox" Visibility="Collapsed" Padding="14,12" CornerRadius="8" BorderThickness="1"
+                            BorderBrush="#5C302A" Background="#241614">
+                        <TextBlock x:Name="StopText" TextWrapping="Wrap" FontSize="13" LineHeight="19" Foreground="{StaticResource Stop}"/>
+                    </Border>
+                </StackPanel>
+
+                <!-- 2 · While you play -->
+                <StackPanel x:Name="PagePlay" Visibility="Collapsed">
+                    <TextBlock Style="{StaticResource Title}" Text="While you play"/>
+                    <TextBlock Style="{StaticResource Label}" Text="The monitor on your desk" Margin="0,16,0,8"/>
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="10"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+                        <RadioButton x:Name="MonitorOff" GroupName="Monitor" Style="{StaticResource Choice}"
+                                     AutomationProperties.AutomationId="MonitorOff" AutomationProperties.Name="Turn it off">
+                            <StackPanel>
+                                <TextBlock Text="Turn it off" FontWeight="SemiBold"/>
+                                <TextBlock Style="{StaticResource Detail}" Text="The game runs only on the headset's screen"/>
+                            </StackPanel>
+                        </RadioButton>
+                        <RadioButton x:Name="MonitorOn" Grid.Column="2" GroupName="Monitor" Style="{StaticResource Choice}"
+                                     AutomationProperties.AutomationId="MonitorOn" AutomationProperties.Name="Leave it on">
+                            <StackPanel>
+                                <TextBlock Text="Leave it on" FontWeight="SemiBold"/>
+                                <TextBlock Style="{StaticResource Detail}" Text="Someone else can keep using it"/>
+                            </StackPanel>
+                        </RadioButton>
+                    </Grid>
+
+                    <StackPanel x:Name="SpeakerQuestion">
+                        <TextBlock Style="{StaticResource Label}" Text="The PC's speakers" Margin="0,16,0,8"/>
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="10"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <RadioButton x:Name="SpeakersMute" GroupName="Speakers" Style="{StaticResource Choice}"
+                                         AutomationProperties.AutomationId="SpeakersMute" AutomationProperties.Name="Mute them">
+                                <StackPanel>
+                                    <TextBlock Text="Mute them" FontWeight="SemiBold"/>
+                                    <TextBlock Style="{StaticResource Detail}" Text="Sound plays in the headset only"/>
+                                </StackPanel>
+                            </RadioButton>
+                            <RadioButton x:Name="SpeakersPlay" Grid.Column="2" GroupName="Speakers" Style="{StaticResource Choice}"
+                                         AutomationProperties.AutomationId="SpeakersPlay" AutomationProperties.Name="Play there too">
+                                <StackPanel>
+                                    <TextBlock Text="Play there too" FontWeight="SemiBold"/>
+                                    <TextBlock Style="{StaticResource Detail}" Text="Sound plays in the headset and on the desk"/>
+                                </StackPanel>
+                            </RadioButton>
+                        </Grid>
+                    </StackPanel>
+
+                    <StackPanel x:Name="SoundNote" Margin="0,16,0,0"/>
+                    <TextBlock x:Name="PlayError" Visibility="Collapsed" Margin="0,12,0,0" TextWrapping="Wrap" FontSize="13"
+                               Foreground="{StaticResource Stop}"/>
+                </StackPanel>
+
+                <!-- 3 · Your games -->
+                <StackPanel x:Name="PageGames" Visibility="Collapsed">
+                    <TextBlock Style="{StaticResource Title}" Text="Your games"/>
+                    <StackPanel x:Name="GamesTop" Margin="0,16,0,0"/>
+                    <StackPanel x:Name="KeySteps">
+                        <TextBlock Style="{StaticResource Label}" Text="Optional: also show games you own but have not installed" Margin="0,8,0,10"/>
+                        <Border Style="{StaticResource Card}">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Style="{StaticResource StepNumber}" Text="1"/>
+                                <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                    <TextBlock Text="Open Steam's key page and sign in" TextWrapping="Wrap"/>
+                                    <TextBlock Style="{StaticResource Detail}">
+                                        <Run Text="For the name it asks for, type"/>
+                                        <Run Text="localhost" FontWeight="SemiBold" Foreground="{StaticResource Ink}"/>
+                                    </TextBlock>
+                                </StackPanel>
+                                <Button x:Name="OpenKeyPage" Grid.Column="2" Style="{StaticResource Secondary}" Content="Open the page"
+                                        VerticalAlignment="Center" Margin="12,0,0,0" Click="OpenKeyPage_Click"
+                                        AutomationProperties.AutomationId="OpenKeyPage"/>
+                            </Grid>
+                        </Border>
+                        <Border Style="{StaticResource Card}">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Style="{StaticResource StepNumber}" Text="2"/>
+                                <StackPanel Grid.Column="1">
+                                    <TextBlock x:Name="KeyPrompt" Text="Copy the key it shows and paste it here" TextWrapping="Wrap"/>
+                                    <Grid Margin="0,9,0,2">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <PasswordBox x:Name="KeyBox" Style="{StaticResource Secret}" MaxLength="64"
+                                                     AutomationProperties.AutomationId="KeyBox" AutomationProperties.Name="Steam key"
+                                                     PasswordChanged="KeyBox_PasswordChanged" KeyDown="KeyBox_KeyDown"/>
+                                        <Button x:Name="CheckKey" Grid.Column="1" Style="{StaticResource Secondary}" Content="Check"
+                                                Margin="10,0,0,0" Click="CheckKey_Click" AutomationProperties.AutomationId="CheckKey"/>
+                                    </Grid>
+                                </StackPanel>
+                            </Grid>
+                        </Border>
+                    </StackPanel>
+                    <StackPanel x:Name="KeyState"/>
+                </StackPanel>
+
+                <!-- 4 · Pair your Vision Pro -->
+                <StackPanel x:Name="PagePair" Visibility="Collapsed">
+                    <TextBlock Style="{StaticResource Title}" Text="Pair your Vision Pro"/>
+                    <StackPanel x:Name="PairedRows" Margin="0,16,0,0"/>
+                    <Border Style="{StaticResource Card}">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Style="{StaticResource StepNumber}" Text="1"/>
+                            <StackPanel Grid.Column="1">
+                                <TextBlock Text="Open Pythia on the headset"/>
+                                <TextBlock Style="{StaticResource Detail}">
+                                    <Run Text="It finds this PC by name:"/>
+                                    <Run x:Name="HostName" FontWeight="SemiBold" Foreground="{StaticResource Ink}"/>
+                                </TextBlock>
+                            </StackPanel>
+                        </Grid>
+                    </Border>
+                    <Border Style="{StaticResource Card}">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Style="{StaticResource StepNumber}" Text="2"/>
+                            <TextBlock Grid.Column="1" Text="Choose this PC. The headset shows four digits." TextWrapping="Wrap"/>
+                        </Grid>
+                    </Border>
+                    <Border Style="{StaticResource Card}">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Style="{StaticResource StepNumber}" Text="3"/>
+                            <StackPanel Grid.Column="1">
+                                <TextBlock Text="Type them here"/>
+                                <StackPanel x:Name="Digits" Orientation="Horizontal" Margin="0,10,0,3">
+                                    <TextBox x:Name="D1" Style="{StaticResource Digit}" AutomationProperties.AutomationId="D1" AutomationProperties.Name="First digit"/>
+                                    <TextBox x:Name="D2" Style="{StaticResource Digit}" AutomationProperties.AutomationId="D2" AutomationProperties.Name="Second digit"/>
+                                    <TextBox x:Name="D3" Style="{StaticResource Digit}" AutomationProperties.AutomationId="D3" AutomationProperties.Name="Third digit"/>
+                                    <TextBox x:Name="D4" Style="{StaticResource Digit}" AutomationProperties.AutomationId="D4" AutomationProperties.Name="Fourth digit"/>
+                                </StackPanel>
+                            </StackPanel>
+                        </Grid>
+                    </Border>
+                    <StackPanel x:Name="PairResult"/>
+                    <TextBlock x:Name="PairHelp" Style="{StaticResource Detail}" Margin="2,4,0,0" LineHeight="18"/>
+                </StackPanel>
+
+                <!-- 5 · Ready -->
+                <StackPanel x:Name="PageReady" Visibility="Collapsed">
+                    <TextBlock Style="{StaticResource Title}" Text="Ready"/>
+                    <TextBlock x:Name="ReadyLead" Style="{StaticResource Label}" Margin="0,6,0,0" Text="Put the headset on and pick a game."/>
+                    <StackPanel x:Name="ReadyRows" Margin="0,16,0,0"/>
+                </StackPanel>
+            </Grid>
+        </ScrollViewer>
+
+        <Border Grid.Row="1" Background="{StaticResource Foot}" BorderBrush="{StaticResource Line}" BorderThickness="0,1,0,0" Padding="20,13,20,14">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <TextBlock x:Name="StatusText" VerticalAlignment="Center" FontSize="12.5" TextWrapping="Wrap"
+                           Foreground="{StaticResource Dim}" AutomationProperties.AutomationId="StatusText"/>
+                <StackPanel Grid.Column="1" Orientation="Horizontal" Margin="12,0,0,0">
+                    <Button x:Name="BackButton" Style="{StaticResource Secondary}" Content="Back" Margin="0,0,8,0" Click="Back_Click"
+                            AutomationProperties.AutomationId="BackButton"/>
+                    <Button x:Name="OtherButton" Style="{StaticResource Secondary}" Margin="0,0,8,0" Click="Other_Click"
+                            AutomationProperties.AutomationId="OtherButton"/>
+                    <Button x:Name="MainButton" Style="{StaticResource Primary}" Content="Next" Click="Main_Click"
+                            AutomationProperties.AutomationId="MainButton"/>
+                </StackPanel>
+            </Grid>
+        </Border>
+    </Grid>
+</Window>
