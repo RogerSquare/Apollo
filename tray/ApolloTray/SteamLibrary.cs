@@ -143,6 +143,47 @@ public static class SteamLibrary
             .FirstOrDefault();
     }
 
+    /// <summary>
+    /// The games in the owner's Favorites collection in Steam, by Steam's number for each (a
+    /// shortcut's is its 32-bit id). Steam keeps its collections, synced between the owner's
+    /// machines, in a file of [name, record] pairs; a record's value is itself JSON text.
+    /// </summary>
+    public static IReadOnlySet<long> Favorites(string steamPath)
+    {
+        var config = ActiveConfigDir(steamPath);
+        var file = config != null ? Path.Combine(config, "cloudstorage", "cloud-storage-namespace-1.json") : null;
+        if (file == null || !File.Exists(file)) return new HashSet<long>();
+        try
+        {
+            return ParseFavorites(File.ReadAllText(file));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException or InvalidOperationException)
+        {
+            Log.Warn($"Steam favorites: {ex.Message}");
+            return new HashSet<long>();
+        }
+    }
+
+    public static IReadOnlySet<long> ParseFavorites(string json)
+    {
+        var ids = new HashSet<long>();
+        using var doc = System.Text.Json.JsonDocument.Parse(json);
+        if (doc.RootElement.ValueKind != System.Text.Json.JsonValueKind.Array) return ids;
+        foreach (var pair in doc.RootElement.EnumerateArray())
+        {
+            if (pair.ValueKind != System.Text.Json.JsonValueKind.Array || pair.GetArrayLength() < 2) continue;
+            if (pair[0].GetString() != "user-collections.favorite") continue;
+            var record = pair[1];
+            if (record.TryGetProperty("is_deleted", out var gone) && gone.ValueKind == System.Text.Json.JsonValueKind.True) continue;
+            if (!record.TryGetProperty("value", out var value) || value.GetString() is not { Length: > 0 } text) continue;
+            using var collection = System.Text.Json.JsonDocument.Parse(text);
+            if (!collection.RootElement.TryGetProperty("added", out var added) || added.ValueKind != System.Text.Json.JsonValueKind.Array) continue;
+            foreach (var id in added.EnumerateArray())
+                if (id.ValueKind == System.Text.Json.JsonValueKind.Number && id.TryGetInt64(out var number)) ids.Add(number);
+        }
+        return ids;
+    }
+
     /// <summary>The programs the owner added to Steam themselves, for the account in use.</summary>
     public static IReadOnlyList<SteamGame> Shortcuts(string steamPath)
     {

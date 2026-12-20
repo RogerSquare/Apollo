@@ -288,14 +288,15 @@ public partial class App : Application
         var (owned, fetched) = SteamOwned.HasKey ? SteamOwned.Stored(SteamOwned.AccountId(steam)) : (Array.Empty<OwnedGame>(), default(DateTime));
         var here = await Task.Run(() => SteamLibrary.Scan(steam));
         var missing = SteamOwned.NotInstalled(owned, here.Where(g => g.Shortcut == null).Select(g => g.AppId));
-        var mark = $"{fetched:o}|{missing.Count}|{string.Join(",", here.OrderBy(g => g.Source, StringComparer.Ordinal).Select(g => $"{g.Source}@{g.LastPlayed}"))}";
+        var favorites = SteamLibrary.Favorites(steam);
+        var mark = $"{fetched:o}|{missing.Count}|{string.Join(",", here.OrderBy(g => g.Source, StringComparer.Ordinal).Select(g => $"{g.Source}@{g.LastPlayed}"))}|{string.Join(",", favorites.OrderBy(f => f))}";
         if (mark == _librarySent) return;
-        if (await _api.SetLibraryAsync(missing, here))
+        if (await _api.SetLibraryAsync(missing, here, favorites))
         {
             var first = _librarySent == null;
             _librarySent = mark;
             // Not a line for every game played: the first time, and when the not-installed count is worth saying.
-            if (first) Log.Info($"Steam library: gave Apollo {missing.Count} game(s) that are not installed here, and when {here.Count(g => g.LastPlayed > 0)} installed one(s) were last played");
+            if (first) Log.Info($"Steam library: gave Apollo {missing.Count} game(s) that are not installed here, when {here.Count(g => g.LastPlayed > 0)} installed one(s) were last played, and {favorites.Count} favorite(s)");
         }
     }
 

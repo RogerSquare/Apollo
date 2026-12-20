@@ -148,10 +148,12 @@ public sealed class ApolloApi : IDisposable
     /// the marker its entry carries in Apollo's app list. Names and numbers only: the key the
     /// list was fetched with is not part of it.
     /// </summary>
-    public Task<bool> SetLibraryAsync(IEnumerable<OwnedGame> notInstalled, IEnumerable<SteamGame> installed) => PostOkAsync("api/library", new
+    public Task<bool> SetLibraryAsync(IEnumerable<OwnedGame> notInstalled, IEnumerable<SteamGame> installed, IEnumerable<long> favorites) => PostOkAsync("api/library", new
     {
         games = notInstalled.Select(g => new { appid = g.AppId, name = g.Name, minutes = g.MinutesPlayed, last = g.LastPlayed }).ToArray(),
         played = installed.Where(g => g.LastPlayed > 0).Select(g => new { source = g.Source, last = g.LastPlayed }).ToArray(),
+        // The owner's Favorites collection in Steam, by Steam's number for each game.
+        favorites = favorites.OrderBy(f => f).ToArray(),
     });
 
     /// <summary>The installs streaming devices have asked for since last asked. Each is handed out once.</summary>

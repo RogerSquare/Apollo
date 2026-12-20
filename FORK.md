@@ -277,6 +277,9 @@ Apollo runs as SYSTEM.
   The same post carries `"played": [{"source", "last"}]`: when Steam last saw each installed
   game played (`LastPlayed` in its manifest, `LastPlayTime` for a shortcut), by the marker its
   entry has in Apollo's app list. A client can order its list by it. This part needs no key.
+  It also carries `"favorites": [number, ...]`: the owner's Favorites collection in Steam, read
+  from the account's `config\cloudstorage\cloud-storage-namespace-1.json` (the record named
+  `user-collections.favorite`), by Steam's number for each game. No key needed for this either.
 - **Testing**: `ApolloTray.exe --scan-steam` and `--plan-steam` write
   `%LOCALAPPDATA%\ApolloTray\steam-report.json` (the games found; with `--plan`, also what would be
   added, updated or removed) and exit. Neither writes to Apollo.
