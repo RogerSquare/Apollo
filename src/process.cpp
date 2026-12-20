@@ -751,6 +751,15 @@ namespace proc {
       VDISPLAY::changeDisplaySettings2(new_name.c_str(), width, height, target_fps, true);
     }
 
+    // Take the windows on the old display along, the game above all. Left to itself Windows
+    // puts them on the primary display, which at this point is the desk's monitor.
+    if (!old_name.empty()) {
+      int moved = VDISPLAY::moveWindows(platf::from_utf8(old_name).c_str(), new_name.c_str());
+      BOOST_LOG(info) << "Virtual Display: moved "sv << moved << " window(s) to the new display"sv;
+      // Moves are asked for, not waited on, so that a busy program cannot hold this up.
+      std::this_thread::sleep_for(300ms);
+    }
+
     // The old one goes only now, with the new one up.
     if (!VDISPLAY::removeVirtualDisplay(old_guid)) {
       BOOST_LOG(warning) << "Virtual Display: the old display could not be removed."sv;

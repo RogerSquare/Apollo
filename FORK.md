@@ -182,6 +182,11 @@ the size it was made with, plus the common 16:9 sizes, and has no call to add on
   added, set up as at launch (mode, the "isolated" arrangement), and only then is the old one
   removed. The host policy's topology is given back first if it is still in force, and applied
   again, to the new display, when the stream starts.
+- Before the old display is removed, the windows on it are moved to the new one: a window that
+  filled the old display (a game without a border) fills the new one, a maximized one is
+  maximized there, others keep their place as far as they fit. Left to itself Windows puts them
+  on the primary display, which at that moment is the desk's monitor: seen on 2026-12-19, the
+  game stayed behind and the stream showed an empty desktop.
 - Only with no client streaming. The handler waits up to 2.5 seconds for the rejoining client's
   own earlier session to finish closing; if a client is still streaming after that, the display
   stays as it is and the log says so.
