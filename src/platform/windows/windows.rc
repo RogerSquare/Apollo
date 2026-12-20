@@ -3,6 +3,7 @@
  * @brief Windows resource file.
  */
 #include "winver.h"
+#include "branding.h"
 
 #define STRINGIFY(x) #x
 #define TOSTRING(x) STRINGIFY(x)
@@ -18,13 +19,13 @@ BEGIN
     BEGIN
         BLOCK "040904E4"
         BEGIN
-            VALUE "CompanyName",      TOSTRING(PROJECT_VENDOR)
-            VALUE "FileDescription",  TOSTRING(PROJECT_NAME)
+            VALUE "CompanyName",      BRAND_VENDOR
+            VALUE "FileDescription",  BRAND_NAME
             VALUE "FileVersion",      TOSTRING(PROJECT_VERSION)
-            VALUE "InternalName",     TOSTRING(PROJECT_NAME)
-            VALUE "ProductName",      TOSTRING(PROJECT_NAME)
+            VALUE "InternalName",     BRAND_TOKEN
+            VALUE "ProductName",      BRAND_NAME
             VALUE "ProductVersion",   TOSTRING(PROJECT_VERSION)
-            VALUE "LegalCopyright",   "https://raw.githubusercontent.com/ClassicOldSong/Apollo/master/LICENSE"
+            VALUE "LegalCopyright",   "GPL-3.0. Built on Apollo and Sunshine. " BRAND_WEBSITE
         END
     END
 

@@ -5,6 +5,7 @@
 #pragma once
 
 // standard includes
+#include "branding.h"
 #include <bitset>
 #include <filesystem>
 #include <functional>
@@ -827,7 +828,7 @@ namespace platf {
    */
   platform_caps::caps_t get_capabilities();
 
-#define SERVICE_NAME "Apollo"
+#define SERVICE_NAME BRAND_NAME
 #define SERVICE_TYPE "_nvstream._tcp"
 
   namespace publish {

@@ -78,8 +78,8 @@ public partial class FlyoutWindow : Window
         if (!s.Reachable)
         {
             HeroGlyph.Text = ""; // warning
-            HeroName.Text = "Apollo isn't running";
-            HeroDetail.Text = "Start the Apollo service to stream";
+            HeroName.Text = Brand.Name + " isn't running";
+            HeroDetail.Text = "Start the " + Brand.Name + " service to stream";
         }
         else if (stream != null)
         {
@@ -124,7 +124,7 @@ public partial class FlyoutWindow : Window
 
         PinBox.IsEnabled = NameBox.IsEnabled = s.Reachable;
         UpdatePairButton();
-        FooterText.Text = s.Reachable ? "" : "Can't reach Apollo on this PC";
+        FooterText.Text = s.Reachable ? "" : "Can't reach " + Brand.Name + " on this PC";
     }
 
     static string Describe(StreamInfo s)

@@ -33,8 +33,8 @@ public sealed class SteamCatalog
     // then are rewritten in place (same uuid) instead of being added a second time.
     const string LegacySourceKey = "playhouse-source";
     const string LegacyLibraryKey = "playhouse-library";
-    const string SettingsKey = @"Software\ApolloTray";
-    const string DefaultCloseScript = @"C:\Program Files\Apollo\scripts\close-steam-game.ps1";
+    const string SettingsKey = Brand.SettingsKey;
+    const string DefaultCloseScript = Brand.InstallFolder + @"\scripts\close-steam-game.ps1";
 
     /// <summary>Names of the games we manage and their Steam app ids, as of the last look at Apollo.</summary>
     public IReadOnlyDictionary<string, int> ManagedByName { get; private set; } = new Dictionary<string, int>();
@@ -51,7 +51,7 @@ public sealed class SteamCatalog
         {
             using var k = Registry.CurrentUser.CreateSubKey(SettingsKey);
             k.SetValue("SteamCatalog", value ? 1 : 0, RegistryValueKind.DWord);
-            Log.Info($"Steam games in Apollo: {value}");
+            Log.Info($"Steam games on devices: {value}");
         }
     }
 

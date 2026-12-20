@@ -1,0 +1,27 @@
+/**
+ * @file src/branding.h.in
+ * @brief The product's names, for the source (fork). Generated from cmake/prep/branding.cmake:
+ * change a name there, not here.
+ */
+#pragma once
+
+#define BRAND_NAME "@BRAND_NAME@"
+#define BRAND_TOKEN "@BRAND_TOKEN@"
+#define BRAND_EXE_FILE "@BRAND_EXE@.exe"
+#define BRAND_SERVICE_NAME "@BRAND_SERVICE_NAME@"
+#define BRAND_FILE_STEM "@BRAND_FILE_STEM@"
+#define BRAND_DATA_DIR "@BRAND_DATA_DIR@"
+#define BRAND_VENDOR "@BRAND_VENDOR@"
+#define BRAND_WEBSITE "@BRAND_WEBSITE@"
+
+// The same, wide, for the Windows calls that want that.
+#define BRAND_NAME_W L"@BRAND_NAME@"
+#define BRAND_TOKEN_W L"@BRAND_TOKEN@"
+#define BRAND_EXE_FILE_W L"@BRAND_EXE@.exe"
+#define BRAND_FILE_STEM_W L"@BRAND_FILE_STEM@"
+#define BRAND_DATA_DIR_W L"@BRAND_DATA_DIR@"
+
+// What an install from before the rename used. Read to carry such an install over and to
+// keep a program that still uses an old name working. Never written to a fresh install.
+#define BRAND_LEGACY_FILE_STEM "@BRAND_LEGACY_FILE_STEM@"
+#define BRAND_LEGACY_TOKEN_DIR_W L"@BRAND_LEGACY_TOKEN_DIR@"

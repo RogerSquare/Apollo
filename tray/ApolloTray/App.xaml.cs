@@ -38,10 +38,10 @@ public partial class App : Application
     bool _installing;
     bool _polling;
 
-    const string ShowEvent = @"Local\ApolloTray.Show";
-    const string MenuEvent = @"Local\ApolloTray.Menu";
+    const string ShowEvent = @"Local\" + Brand.Token + ".Show";
+    const string MenuEvent = @"Local\" + Brand.Token + ".Menu";
     const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
-    const string RunValue = "ApolloTray";
+    const string RunValue = Brand.RunValue;
 
     protected override void OnStartup(StartupEventArgs e)
     {
@@ -61,7 +61,7 @@ public partial class App : Application
             SteamReport.RunAsync(planSteam).ContinueWith(_ => Dispatcher.Invoke(Shutdown));
             return;
         }
-        _single = new Mutex(true, @"Local\ApolloTray.SingleInstance", out var first);
+        _single = new Mutex(true, @"Local\" + Brand.Token + ".SingleInstance", out var first);
         if (!first)
         {
             // Launching again (Start menu, shortcut) pops the running instance's flyout instead.
@@ -72,7 +72,10 @@ public partial class App : Application
 
         DispatcherUnhandledException += (_, ex) => { Log.Error("Unhandled", ex.Exception); ex.Handled = true; };
         TaskScheduler.UnobservedTaskException += (_, ex) => { Log.Error("Unobserved task", ex.Exception); ex.SetObserved(); };
-        Log.Info($"Apollo tray {typeof(App).Assembly.GetName().Version} starting");
+        // Before anything reads a setting or a stored file: bring them over from before the rename.
+        var adopted = IsDevBuild ? "" : Brand.AdoptLegacy();
+        Log.Info($"{Brand.Name} tray {typeof(App).Assembly.GetName().Version} starting");
+        if (adopted.Length > 0) Log.Info($"Carried over from before the rename: {adopted}");
 
         // Installed copies start with Windows; dev builds under bin\ never touch the Run key.
         if (!IsDevBuild && !StartsWithWindows) SetStartWithWindows(true);
@@ -117,7 +120,7 @@ public partial class App : Application
             var next = await _api.GetStatusAsync();
             if (next.Reachable != _status.Reachable)
             {
-                Log.Info(next.Reachable ? "Apollo reachable" : "Apollo not reachable");
+                Log.Info(next.Reachable ? "Host reachable" : "Host not reachable");
                 // Apollo keeps the not-installed list in memory only: after a restart it needs it again.
                 _librarySent = null;
                 if (next.Reachable) _nextCatalogSync = DateTime.MinValue;
@@ -296,7 +299,7 @@ public partial class App : Application
             var first = _librarySent == null;
             _librarySent = mark;
             // Not a line for every game played: the first time, and when the not-installed count is worth saying.
-            if (first) Log.Info($"Steam library: gave Apollo {missing.Count} game(s) that are not installed here, when {here.Count(g => g.LastPlayed > 0)} installed one(s) were last played, and {favorites.Count} favorite(s)");
+            if (first) Log.Info($"Steam library: gave the host {missing.Count} game(s) that are not installed here, when {here.Count(g => g.LastPlayed > 0)} installed one(s) were last played, and {favorites.Count} favorite(s)");
         }
     }
 
@@ -335,10 +338,10 @@ public partial class App : Application
     {
         var s = _status;
         var glyph = !s.Reachable ? "" : s.Stream != null ? "" : "";
-        var tip = !s.Reachable ? "Apollo · not running"
-            : s.Stream != null ? $"Apollo · streaming to {s.Stream.Name}{(s.Display == "exclusive" ? " · monitor off" : "")}{(s.MuteDesk ? " · desk muted" : "")}"
-            : s.App != null ? $"Apollo · {s.App.Name} paused"
-            : "Apollo · ready";
+        var tip = !s.Reachable ? Brand.Name + " · not running"
+            : s.Stream != null ? $"{Brand.Name} · streaming to {s.Stream.Name}{(s.Display == "exclusive" ? " · monitor off" : "")}{(s.MuteDesk ? " · desk muted" : "")}"
+            : s.App != null ? $"{Brand.Name} · {s.App.Name} paused"
+            : Brand.Name + " · ready";
         _tray.Update(glyph, tip);
     }
 
@@ -357,11 +360,11 @@ public partial class App : Application
             NativeMenu.Item.Separator,
         };
         if (s.Live) items.Add(new("Disconnect", () => _ = EndAsync()));
-        items.Add(new("Open Apollo settings", () => Process.Start(new ProcessStartInfo(ApolloApi.WebUi) { UseShellExecute = true })));
+        items.Add(new("Open the web console", () => Process.Start(new ProcessStartInfo(ApolloApi.WebUi) { UseShellExecute = true })));
         items.Add(new("Show when a device connects", () => ShowOnConnect = !ShowOnConnect, Checked: ShowOnConnect, Radio: false));
         items.Add(new("Pause media when a game starts", () => GameMediaPause.Enabled = !GameMediaPause.Enabled,
             Checked: GameMediaPause.Enabled, Radio: false));
-        items.Add(new("Show Steam games in Apollo", () =>
+        items.Add(new("Show Steam games on devices", () =>
         {
             SteamCatalog.Enabled = !SteamCatalog.Enabled;
             _nextCatalogSync = DateTime.MinValue; // apply at the next idle poll
@@ -401,7 +404,7 @@ public partial class App : Application
         }) { IsBackground = true, Name = name }.Start();
     }
 
-    const string SettingsKey = @"Software\ApolloTray";
+    const string SettingsKey = Brand.SettingsKey;
 
     /// <summary>Open the flyout on the streamed display when a device connects (default on).</summary>
     static bool ShowOnConnect
@@ -419,7 +422,7 @@ public partial class App : Application
         }
     }
 
-    static string ExePath => Environment.ProcessPath ?? Path.Combine(AppContext.BaseDirectory, "ApolloTray.exe");
+    static string ExePath => Environment.ProcessPath ?? Path.Combine(AppContext.BaseDirectory, Brand.Token + ".exe");
     static bool IsDevBuild => ExePath.Contains(@"\bin\", StringComparison.OrdinalIgnoreCase);
 
     static bool StartsWithWindows

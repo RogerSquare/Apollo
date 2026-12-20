@@ -3,6 +3,7 @@
  * @brief Definitions for the configuration of Sunshine.
  */
 // standard includes
+#include "branding.h"
 #include <algorithm>
 #include <filesystem>
 #include <fstream>
@@ -545,7 +546,7 @@ namespace config {
     CERTIFICATE_FILE,
 
     platf::get_host_name(),  // sunshine_name,
-    "sunshine_state.json"s,  // file_state
+    BRAND_FILE_STEM "-state.json"s,  // file_state
     {},  // external_ip
   };
 
@@ -591,11 +592,11 @@ namespace config {
     {},  // Username
     {},  // Password
     {},  // Password Salt
-    platf::appdata().string() + "/sunshine.conf",  // config file
+    platf::appdata().string() + "/" BRAND_FILE_STEM ".conf",  // config file
     {},  // cmd args
     47989,  // Base port number
     "ipv4",  // Address family
-    platf::appdata().string() + "/sunshine.log",  // log file
+    platf::appdata().string() + "/" BRAND_FILE_STEM ".log",  // log file
     false,  // notify_pre_releases
     false,  // legacy_ordering
     {},  // prep commands
@@ -1395,7 +1396,43 @@ namespace config {
     ::video::active_av1_mode = video.av1_mode;
   }
 
+  /**
+   * @brief Give the files of a settings folder from before the rename their new names (fork).
+   *
+   * Such a folder has sunshine.conf, sunshine_state.json and sunshine.log. The state file holds
+   * this PC's identity and every paired device, so starting without it would mean pairing
+   * everything again. Done once: a file is renamed only when the new name is not there yet.
+   * A state or log file that the settings name outright is left where the settings say.
+   */
+  static void adopt_legacy_file_names() {
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    const fs::path dir = platf::appdata();
+    const auto adopt = [&](const char *old_name, const char *new_name) {
+      if (fs::exists(dir / old_name, ec) && !fs::exists(dir / new_name, ec)) {
+        fs::rename(dir / old_name, dir / new_name, ec);
+        // Before the log exists, so this goes to the console, where the service keeps it.
+        std::cout << "Settings folder from before the rename: " << old_name << (ec ? " could not be renamed to " : " is now ") << new_name << std::endl;
+      }
+    };
+
+    adopt(BRAND_LEGACY_FILE_STEM ".conf", BRAND_FILE_STEM ".conf");
+
+    std::string settings;
+    if (std::ifstream in {dir / BRAND_FILE_STEM ".conf"}; in) {
+      settings.assign(std::istreambuf_iterator<char> {in}, std::istreambuf_iterator<char> {});
+    }
+    if (settings.find(BRAND_LEGACY_FILE_STEM "_state.json") == std::string::npos) {
+      adopt(BRAND_LEGACY_FILE_STEM "_state.json", BRAND_FILE_STEM "-state.json");
+    }
+    if (settings.find(BRAND_LEGACY_FILE_STEM ".log") == std::string::npos) {
+      adopt(BRAND_LEGACY_FILE_STEM ".log", BRAND_FILE_STEM ".log");
+    }
+  }
+
   int parse(int argc, char *argv[]) {
+    adopt_legacy_file_names();
+
     std::unordered_map<std::string, std::string> cmd_vars;
 #ifdef _WIN32
     bool shortcut_launch = false;
@@ -1490,7 +1527,7 @@ namespace config {
     // so that service instance will do the work instead.
 
     if (!config_loaded && !shortcut_launch) {
-      BOOST_LOG(fatal) << "To relaunch Apollo successfully, use the shortcut in the Start Menu. Do not run sunshine.exe manually."sv;
+      BOOST_LOG(fatal) << "To relaunch " BRAND_NAME " successfully, use the shortcut in the Start Menu. Do not run " BRAND_EXE_FILE " manually."sv;
       std::this_thread::sleep_for(10s);
 #else
     if (!config_loaded) {

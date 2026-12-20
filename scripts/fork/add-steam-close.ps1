@@ -1,12 +1,13 @@
-# One-time setup: make Apollo's "Steam" app close the running game when the session ends.
+# One-time setup: make the "Steam" app close the running game when the session ends.
 # - Self-elevates (UAC prompt).
 # - Copies close-steam-game.ps1 into the install's scripts folder.
 # - Backs up config\apps.json, then appends an undo command to the Steam app (undo commands
 #   run last-to-first, so the game closes before Big Picture does).
-# - Restarts ApolloService so it reloads apps.json. Run it while nobody is streaming.
+# - Restarts the service so it reloads apps.json. Run it while nobody is streaming.
 # Keep this file ASCII-only (Windows PowerShell 5.1 without BOM).
 param(
-    [string]$InstallDir = 'C:\Program Files\Apollo',
+    [string]$InstallDir = 'C:\Program Files\Pythia Host',
+    [string]$Service = 'PythiaHostService',
     [string]$AppName = 'Steam'
 )
 $ErrorActionPreference = 'Stop'
@@ -39,5 +40,5 @@ $app.'prep-cmd' = $prep
 Copy-Item $appsFile ("$appsFile.before-steam-close") -Force
 [IO.File]::WriteAllText($appsFile, ($apps | ConvertTo-Json -Depth 20), (New-Object Text.UTF8Encoding $false))
 
-Restart-Service ApolloService -Force
+Restart-Service $Service -Force
 Write-Host "Added to $AppName : $undo"

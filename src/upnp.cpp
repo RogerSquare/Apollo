@@ -3,6 +3,7 @@
  * @brief Definitions for UPnP port mapping.
  */
 // standard includes
+#include "branding.h"
 #include <stddef.h>  // workaround for type_t error in miniupnpc 2.3.3, see https://github.com/miniupnp/miniupnp/commit/e263ab6f56c382e10fed31347ec68095d691a0e8
 
 // lib includes
@@ -75,17 +76,17 @@ namespace upnp {
       auto wm_http = std::to_string(net::map_port(confighttp::PORT_HTTPS));
 
       mappings.assign({
-        {{rtsp, rtsp, "TCP"s}, "Sunshine - RTSP"s},
-        {{video, video, "UDP"s}, "Sunshine - Video"s},
-        {{audio, audio, "UDP"s}, "Sunshine - Audio"s},
-        {{control, control, "UDP"s}, "Sunshine - Control"s},
-        {{gs_http, gs_http, "TCP"s}, "Sunshine - Client HTTP"s},
-        {{gs_https, gs_https, "TCP"s}, "Sunshine - Client HTTPS"s},
+        {{rtsp, rtsp, "TCP"s}, BRAND_NAME " - RTSP"s},
+        {{video, video, "UDP"s}, BRAND_NAME " - Video"s},
+        {{audio, audio, "UDP"s}, BRAND_NAME " - Audio"s},
+        {{control, control, "UDP"s}, BRAND_NAME " - Control"s},
+        {{gs_http, gs_http, "TCP"s}, BRAND_NAME " - Client HTTP"s},
+        {{gs_https, gs_https, "TCP"s}, BRAND_NAME " - Client HTTPS"s},
       });
 
       // Only map port for the Web Manager if it is configured to accept connection from WAN
       if (net::from_enum_string(config::nvhttp.origin_web_ui_allowed) > net::LAN) {
-        mappings.emplace_back(mapping_t {{wm_http, wm_http, "TCP"s}, "Sunshine - Web UI"s});
+        mappings.emplace_back(mapping_t {{wm_http, wm_http, "TCP"s}, BRAND_NAME " - Web UI"s});
       }
 
       // Start the mapping thread

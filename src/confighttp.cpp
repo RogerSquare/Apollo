@@ -7,6 +7,7 @@
 #define BOOST_BIND_GLOBAL_PLACEHOLDERS
 
 // standard includes
+#include "branding.h"
 #include <filesystem>
 #include <fstream>
 #include <set>
@@ -193,7 +194,8 @@ namespace confighttp {
     local_api_token = crypto::rand_alphabet(48, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"sv);
 #ifdef _WIN32
     const wchar_t *program_data = _wgetenv(L"ProgramData");
-    std::filesystem::path dir = std::filesystem::path {program_data ? program_data : L"C:\\ProgramData"} / L"ApolloFork";
+    const std::filesystem::path program_data_dir {program_data ? program_data : L"C:\\ProgramData"};
+    std::filesystem::path dir = program_data_dir / BRAND_DATA_DIR_W;
     std::error_code ec;
     std::filesystem::create_directories(dir, ec);
     auto file = dir / L"api.token";
@@ -218,6 +220,25 @@ namespace confighttp {
     WriteFile(h, local_api_token.data(), static_cast<DWORD>(local_api_token.size()), &written, nullptr);
     CloseHandle(h);
     BOOST_LOG(info) << "Local API token written to "sv << file.string();
+
+    // A PC that ran this before the rename can have a program that still reads the token from
+    // the old folder. Where that folder exists the token goes there as well, with the same
+    // protection; a fresh install never gets the old folder.
+    const auto legacy_dir = program_data_dir / BRAND_LEGACY_TOKEN_DIR_W;
+    if (std::filesystem::is_directory(legacy_dir, ec)) {
+      const auto legacy_file = legacy_dir / L"api.token";
+      DeleteFileW(legacy_file.c_str());
+      PSECURITY_DESCRIPTOR legacy_sd = nullptr;
+      if (ConvertStringSecurityDescriptorToSecurityDescriptorW(L"D:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;FR;;;IU)", SDDL_REVISION_1, &legacy_sd, nullptr)) {
+        SECURITY_ATTRIBUTES legacy_sa {sizeof(legacy_sa), legacy_sd, FALSE};
+        HANDLE legacy = CreateFileW(legacy_file.c_str(), GENERIC_WRITE, 0, &legacy_sa, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+        LocalFree(legacy_sd);
+        if (legacy != INVALID_HANDLE_VALUE) {
+          WriteFile(legacy, local_api_token.data(), static_cast<DWORD>(local_api_token.size()), &written, nullptr);
+          CloseHandle(legacy);
+        }
+      }
+    }
 #endif
   }
 
@@ -225,7 +246,11 @@ namespace confighttp {
     if (local_api_token.empty()) {
       return false;
     }
-    auto it = request->header.find("X-Apollo-Token");
+    // The header under the product's name, or under the name it had before the rename.
+    auto it = request->header.find("X-Pythia-Token");
+    if (it == request->header.end()) {
+      it = request->header.find("X-Apollo-Token");
+    }
     if (it == request->header.end() || it->second.size() != local_api_token.size()) {
       return false;
     }
@@ -243,7 +268,11 @@ namespace confighttp {
     }
 #if defined SUNSHINE_TRAY && SUNSHINE_TRAY >= 1
     // The tray app shows its own flyout on connect; Apollo's toasts would stack on it.
-    if (auto c = request->header.find("X-Apollo-Companion"); c != request->header.end() && c->second == "tray") {
+    auto c = request->header.find("X-Pythia-Companion");
+    if (c == request->header.end()) {
+      c = request->header.find("X-Apollo-Companion");
+    }
+    if (c != request->header.end() && c->second == "tray") {
       system_tray::note_companion_tray();
     }
 #endif
@@ -559,7 +588,7 @@ namespace confighttp {
   void getFaviconImage(resp_https_t response, req_https_t request) {
     print_req(request);
 
-    std::ifstream in(WEB_DIR "images/apollo.ico", std::ios::binary);
+    std::ifstream in(WEB_DIR "images/pythia-host.ico", std::ios::binary);
     SimpleWeb::CaseInsensitiveMultimap headers;
     headers.emplace("Content-Type", "image/x-icon");
     headers.emplace("X-Frame-Options", "DENY");
@@ -578,7 +607,7 @@ namespace confighttp {
   void getApolloLogoImage(resp_https_t response, req_https_t request) {
     print_req(request);
 
-    std::ifstream in(WEB_DIR "images/logo-apollo-45.png", std::ios::binary);
+    std::ifstream in(WEB_DIR "images/logo-pythia-host-45.png", std::ios::binary);
     SimpleWeb::CaseInsensitiveMultimap headers;
     headers.emplace("Content-Type", "image/png");
     headers.emplace("X-Frame-Options", "DENY");
@@ -2074,8 +2103,8 @@ namespace confighttp {
     server.resource["^/api/clients/unpair$"]["POST"] = unpair;
     server.resource["^/api/clients/disconnect$"]["POST"] = disconnect;
     server.resource["^/api/covers/upload$"]["POST"] = uploadCover;
-    server.resource["^/images/apollo.ico$"]["GET"] = getFaviconImage;
-    server.resource["^/images/logo-apollo-45.png$"]["GET"] = getApolloLogoImage;
+    server.resource["^/images/pythia-host.ico$"]["GET"] = getFaviconImage;
+    server.resource["^/images/logo-pythia-host-45.png$"]["GET"] = getApolloLogoImage;
     server.resource["^/assets\\/.+$"]["GET"] = getNodeModules;
     server.config.reuse_address = true;
     server.config.address = net::af_to_any_address_string(address_family);

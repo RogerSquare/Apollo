@@ -25,7 +25,7 @@ public sealed class NativeMenu : IDisposable
     public NativeMenu()
     {
         // Invisible, zero-size tool window: a menu needs a real (non message-only) foreground owner.
-        _owner = new HwndSource(new HwndSourceParameters("ApolloTrayMenuOwner")
+        _owner = new HwndSource(new HwndSourceParameters(Brand.Token + "MenuOwner")
         {
             WindowStyle = unchecked((int)0x80000000), // WS_POPUP
             ExtendedWindowStyle = 0x00000080,         // WS_EX_TOOLWINDOW: no taskbar button

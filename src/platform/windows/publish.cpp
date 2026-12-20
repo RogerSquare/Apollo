@@ -5,6 +5,7 @@
 // platform includes
 // winsock2.h must be included before windows.h
 // clang-format off
+#include "branding.h"
 #include <winsock2.h>
 #include <windows.h>
 // clang-format on
@@ -174,21 +175,21 @@ namespace platf::publish {
     mdns_registration_t():
         existing_instance(nullptr) {
       if (service(true, existing_instance)) {
-        BOOST_LOG(error) << "Unable to register Apollo mDNS service"sv;
+        BOOST_LOG(error) << "Unable to register the " BRAND_NAME " mDNS service"sv;
         return;
       }
 
-      BOOST_LOG(info) << "Registered Apollo mDNS service"sv;
+      BOOST_LOG(info) << "Registered the " BRAND_NAME " mDNS service"sv;
     }
 
     ~mdns_registration_t() override {
       if (existing_instance) {
         if (service(false, existing_instance)) {
-          BOOST_LOG(error) << "Unable to unregister Apollo mDNS service"sv;
+          BOOST_LOG(error) << "Unable to unregister the " BRAND_NAME " mDNS service"sv;
           return;
         }
 
-        BOOST_LOG(info) << "Unregistered Apollo mDNS service"sv;
+        BOOST_LOG(info) << "Unregistered the " BRAND_NAME " mDNS service"sv;
       }
     }
 

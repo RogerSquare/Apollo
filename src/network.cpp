@@ -3,6 +3,7 @@
  * @brief Definitions for networking related functions.
  */
 // standard includes
+#include "branding.h"
 #include <algorithm>
 #include <sstream>
 
@@ -221,6 +222,6 @@ namespace net {
       }
     }
 
-    return !instancename.empty() ? instancename : "Apollo";
+    return !instancename.empty() ? instancename : BRAND_NAME;
   }
 }  // namespace net

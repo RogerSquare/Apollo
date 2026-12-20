@@ -63,7 +63,7 @@ public sealed class SteamKeyWindow : Window
         panel.Children.Add(new TextBlock
         {
             TextWrapping = TextWrapping.Wrap,
-            Text = "To show the games you own but have not installed, Apollo's tray app asks Steam for your library. "
+            Text = "To show the games you own but have not installed, " + Brand.Name + " asks Steam for your library. "
                  + "Steam wants a key for that, which you make for your own account on Steam's site (any domain name will do).",
         });
         panel.Children.Add(getKey);
@@ -75,7 +75,7 @@ public sealed class SteamKeyWindow : Window
             Margin = new Thickness(0, 8, 0, 0),
             Opacity = 0.75,
             Text = "The key stays on this PC, encrypted for your Windows account. It is sent to Steam and nowhere else: "
-                 + "not to Apollo, and not to the device you stream to.",
+                 + "not to the streaming service on this PC, and not to the device you stream to.",
         });
         panel.Children.Add(_state);
         panel.Children.Add(buttons);

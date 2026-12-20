@@ -25,7 +25,7 @@ public sealed class TrayIcon : IDisposable
             if (e.Button == WinForms.MouseButtons.Left) LeftClick?.Invoke();
             else if (e.Button == WinForms.MouseButtons.Right) RightClick?.Invoke();
         };
-        Update("", "ApolloTray");
+        Update("", Brand.Name);
         _icon.Visible = true;
     }
 

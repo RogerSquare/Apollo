@@ -6,6 +6,7 @@
 #define BOOST_BIND_GLOBAL_PLACEHOLDERS
 
 // standard includes
+#include "branding.h"
 #include <filesystem>
 #include <mutex>
 #include <set>
@@ -471,7 +472,7 @@ namespace nvhttp {
       launch_session->fps = 60000; // 60fps * 1000 denominator
     }
 
-    launch_session->device_name = named_cert_p->name.empty() ? "ApolloDisplay"s : named_cert_p->name;
+    launch_session->device_name = named_cert_p->name.empty() ? std::string {BRAND_NAME} : named_cert_p->name;
     launch_session->unique_id = named_cert_p->uuid;
     // Web UI launches use the host's own uuid, which resolves to the global default.
     launch_session->host_policy = effective_host_policy(named_cert_p->uuid);

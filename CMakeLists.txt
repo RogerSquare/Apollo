@@ -4,20 +4,21 @@ cmake_minimum_required(VERSION 3.20)
 # `cmake_path(CONVERT ... TO_NATIVE_PATH_LIST ...)` requires 3.20
 # todo - set this conditionally
 
-project(Apollo VERSION 0.0.0
-        DESCRIPTION "Self-hosted game stream host for Artemis"
-        HOMEPAGE_URL "https://github.com/ClassicOldSong/Apollo")
+# Fork: one word, because this name ends up in places that cannot hold a space. What people
+# read is BRAND_NAME, from cmake/prep/branding.cmake.
+project(PythiaHost VERSION 0.0.0
+        DESCRIPTION "Sends this PC's games to Pythia on Apple Vision Pro, and to Moonlight clients"
+        HOMEPAGE_URL "https://github.com/RogerSquare/Apollo")
 
 set(PROJECT_LICENSE "GPL-3.0-only")
 
 set(PROJECT_FQDN "dev.lizardbyte.app.Sunshine")
 
-set(PROJECT_BRIEF_DESCRIPTION "GameStream host for Artemis")  # must be <= 35 characters
+set(PROJECT_BRIEF_DESCRIPTION "Game streaming host for Pythia")  # must be <= 35 characters
 
-set(PROJECT_LONG_DESCRIPTION "Offering low latency, cloud gaming server capabilities with support for AMD, Intel, \
-and Nvidia GPUs for hardware encoding. Software encoding is also available. You can connect to Apollo from any \
-Artemis client on a variety of devices. A web UI is provided to allow configuration, and client pairing, from \
-your favorite web browser. Pair from the local server or any mobile device.")
+set(PROJECT_LONG_DESCRIPTION "Pythia Host sends the games on this PC to Pythia on Apple Vision Pro, and to any \
+Moonlight client, with hardware encoding on AMD, Intel and Nvidia graphics cards. It is built on Apollo and \
+Sunshine. A companion in the system tray and a web console set it up and pair devices.")
 
 if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
     message(STATUS "Setting build type to 'Release' as none was specified.")
@@ -26,6 +27,16 @@ endif()
 
 # set the module path, used for includes
 set(CMAKE_MODULE_PATH "${CMAKE_SOURCE_DIR}/cmake")
+
+# the product's names (fork)
+include(${CMAKE_MODULE_PATH}/prep/branding.cmake)
+
+# Fork: keep this machine's folder names out of the programs. Assertion messages and debug
+# information otherwise carry the full path of every source file, the user's name included.
+# The build folder is given second so that it is tried first: it sits inside the source folder.
+add_compile_options(
+        "$<$<COMPILE_LANGUAGE:C,CXX>:-ffile-prefix-map=${CMAKE_SOURCE_DIR}=.>"
+        "$<$<COMPILE_LANGUAGE:C,CXX>:-ffile-prefix-map=${CMAKE_BINARY_DIR}=./build>")
 
 # export compile_commands.json
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)

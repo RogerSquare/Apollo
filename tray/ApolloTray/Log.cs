@@ -9,8 +9,8 @@ public static class Log
 {
     static readonly object Gate = new();
     public static readonly string Dir = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ApolloTray");
-    public static readonly string FilePath = Path.Combine(Dir, "apollotray.log");
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), Brand.DataFolder);
+    public static readonly string FilePath = Path.Combine(Dir, Brand.LogName);
 
     public static void Info(string msg) => Write("INFO", msg);
     public static void Warn(string msg) => Write("WARN", msg);
