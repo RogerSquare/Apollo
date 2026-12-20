@@ -27,6 +27,9 @@ public partial class App : Application
     readonly GameStateReporter _gameState = new();
     DispatcherTimer _gameStateFast = null!;
     Dictionary<int, string> _installDirs = new();
+    /// <summary>The processes of the running app when it is a program the owner added to Steam.</summary>
+    GameFamily? _family;
+    string? _familyApp;
     string? _gameStateSent;
     DateTime _nextCatalogSync = DateTime.MinValue;
     bool _syncingCatalog;
@@ -112,13 +115,15 @@ public partial class App : Application
             if (next.Reachable != _status.Reachable) Log.Info(next.Reachable ? "Apollo reachable" : "Apollo not reachable");
             if ((next.Stream?.Name) != (_status.Stream?.Name)) Log.Info(next.Stream != null ? $"Streaming to {next.Stream.Name}" : "Not streaming");
             var connected = next.Stream != null && next.Stream.Uuid != _status.Stream?.Uuid;
+            var previous = _status;
             _status = next;
             // Before showing the flyout, so it opens already at the device's scale.
             if (next.Reachable) _touch.Sync(next);
             if (next.Reachable)
             {
+                CloseFamilyIfAppEnded(previous, next);
                 ReportGameState(next, fresh: true);
-                if (_exitWatch.ShouldEnd(next, SteamLibrary.RunningAppId(), _catalog.ManagedByName))
+                if (_exitWatch.ShouldEnd(next, RunningGameId(next), _catalog.ManagedByName))
                 {
                     Log.Info($"The Steam game behind \"{next.App?.Name}\" exited: ending the stream");
                     _ = _api.EndStreamAsync();
@@ -148,7 +153,7 @@ public partial class App : Application
     void ReportGameState(ApolloStatus status, bool fresh)
     {
         if (status.App == null) { _gameStateSent = null; return; }
-        var state = _gameState.Desired(status, SteamLibrary.RunningAppId(), _catalog.ManagedByName, InstallDirOf, Native.HasWindowFrom, DateTime.UtcNow);
+        var state = _gameState.Desired(status, RunningGameId(status), _catalog.ManagedByName, InstallDirOf, HasGameWindow, DateTime.UtcNow);
         if (state == null) return;
         // A fresh status says what Apollo holds, and Apollo forgets it at every launch, so that is
         // what to compare with. Between polls the status is up to two seconds old: then only send
@@ -158,6 +163,54 @@ public partial class App : Application
         if (state == held) return;
         Log.Info($"\"{status.App.Name}\": game is {state}");
         _ = _api.SetGameStateAsync(state);
+    }
+
+    /// <summary>
+    /// The catalog game that is running, 0 when none. Steam says so itself for its own games.
+    /// For a program the owner added to Steam it does not, so the tray follows that program and
+    /// everything it starts.
+    /// </summary>
+    int RunningGameId(ApolloStatus status)
+    {
+        var name = status.App?.Name;
+        var id = name != null && _catalog.ManagedByName.TryGetValue(name, out var managed) ? managed : 0;
+        if (id >= 0) return SteamLibrary.RunningAppId();
+        var scope = InstallDirOf(id);
+        if (scope == null) return 0;
+        if (_family == null || _familyApp != name || _family.Scope != scope)
+        {
+            _family = new GameFamily(scope);
+            _familyApp = name;
+        }
+        return _family.Refresh(Native.Processes()) ? id : 0;
+    }
+
+    /// <summary>Whether the game whose programs live at <paramref name="scope"/> has a window on screen.</summary>
+    bool HasGameWindow(string scope) =>
+        _family != null && _family.Scope == scope ? Native.HasWindowOf(_family.Members) : Native.HasWindowFrom(scope);
+
+    /// <summary>
+    /// When the app is quit, closes what is left of a shortcut game. Apollo's own quit command can
+    /// only close by folder, and a launcher may have started the game from somewhere else. Only
+    /// when Apollo was seen running the app a moment ago: after Apollo itself restarts, a game
+    /// the owner is still playing is left alone.
+    /// </summary>
+    void CloseFamilyIfAppEnded(ApolloStatus previous, ApolloStatus next)
+    {
+        if (_family == null || next.App?.Name == _familyApp) return;
+        var family = _family;
+        var wasRunning = previous.Reachable && previous.App?.Name == _familyApp;
+        _family = null;
+        var app = _familyApp;
+        _familyApp = null;
+        if (!wasRunning || family.Members.Count == 0) return;
+        var members = new Dictionary<uint, DateTime>(family.MembersWithStart);
+        Log.Info($"\"{app}\" was quit: closing {members.Count} process(es) it left running");
+        _ = Task.Run(() =>
+        {
+            var forced = Native.CloseProcesses(members, TimeSpan.FromSeconds(8));
+            Log.Info($"\"{app}\": closed ({forced} forced)");
+        });
     }
 
     string? InstallDirOf(int appId)

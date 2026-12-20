@@ -132,6 +132,133 @@ static class Native
         return found;
     }
 
+    /// <summary>The same test for a known set of processes: does any of them have a window on screen.</summary>
+    public static bool HasWindowOf(System.Collections.Generic.IReadOnlyCollection<uint> pids)
+    {
+        if (pids.Count == 0) return false;
+        var wanted = new System.Collections.Generic.HashSet<uint>(pids);
+        bool found = false;
+        EnumWindows((hwnd, _) =>
+        {
+            if (!IsWindowVisible(hwnd) || IsIconic(hwnd)) return true;
+            if (!GetWindowRect(hwnd, out var r) || r.Right - r.Left < 320 || r.Bottom - r.Top < 200) return true;
+            GetWindowThreadProcessId(hwnd, out var pid);
+            if (!wanted.Contains(pid)) return true;
+            found = true;
+            return false; // stop
+        }, IntPtr.Zero);
+        return found;
+    }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    struct ProcessEntry32
+    {
+        public uint Size, Usage, ProcessId;
+        public IntPtr DefaultHeapId;
+        public uint ModuleId, Threads, ParentProcessId;
+        public int PriorityBase;
+        public uint Flags;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)] public string ExeFile;
+    }
+
+    [DllImport("kernel32.dll", SetLastError = true)] static extern IntPtr CreateToolhelp32Snapshot(uint flags, uint processId);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern bool Process32FirstW(IntPtr snapshot, ref ProcessEntry32 entry);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern bool Process32NextW(IntPtr snapshot, ref ProcessEntry32 entry);
+    [DllImport("kernel32.dll")] static extern bool GetProcessTimes(IntPtr process, out long created, out long exited, out long kernel, out long user);
+
+    // What was learned about each process at the last look, so that only new ones are opened.
+    static System.Collections.Generic.Dictionary<uint, (string ExeFile, string? Path, DateTime Started)> _described = new();
+
+    /// <summary>
+    /// Every process running now, with its parent, its program's path and when it started. The
+    /// path is null and the start time is the earliest possible for a process this user may not
+    /// look at. Call from one thread.
+    /// </summary>
+    public static System.Collections.Generic.List<ProcessInfo> Processes()
+    {
+        var list = new System.Collections.Generic.List<ProcessInfo>();
+        var described = new System.Collections.Generic.Dictionary<uint, (string ExeFile, string? Path, DateTime Started)>();
+        const uint SnapProcess = 0x2;
+        var snapshot = CreateToolhelp32Snapshot(SnapProcess, 0);
+        if (snapshot == IntPtr.Zero || snapshot == new IntPtr(-1)) return list;
+        try
+        {
+            var entry = new ProcessEntry32 { Size = (uint)Marshal.SizeOf<ProcessEntry32>() };
+            if (!Process32FirstW(snapshot, ref entry)) return list;
+            do
+            {
+                // The same id with the same program name as a moment ago is the same process.
+                if (!_described.TryGetValue(entry.ProcessId, out var known) || known.ExeFile != entry.ExeFile)
+                {
+                    var (path, started) = Describe(entry.ProcessId);
+                    known = (entry.ExeFile, path, started);
+                }
+                described[entry.ProcessId] = known;
+                list.Add(new ProcessInfo(entry.ProcessId, entry.ParentProcessId, known.Path, known.Started));
+            } while (Process32NextW(snapshot, ref entry));
+        }
+        finally { CloseHandle(snapshot); }
+        _described = described;
+        return list;
+    }
+
+    static (string? Path, DateTime Started) Describe(uint pid)
+    {
+        const uint QueryLimitedInformation = 0x1000;
+        var process = pid == 0 ? IntPtr.Zero : OpenProcess(QueryLimitedInformation, false, pid);
+        if (process == IntPtr.Zero) return (null, DateTime.MinValue);
+        try
+        {
+            var name = new System.Text.StringBuilder(1024);
+            uint size = (uint)name.Capacity;
+            var path = QueryFullProcessImageName(process, 0, name, ref size) ? name.ToString(0, (int)size) : null;
+            var started = GetProcessTimes(process, out var created, out _, out _, out _) && created > 0
+                ? DateTime.FromFileTimeUtc(created) : DateTime.MinValue;
+            return (path, started);
+        }
+        finally { CloseHandle(process); }
+    }
+
+    /// <summary>
+    /// Closes the given processes: asks each window to close, waits up to <paramref name="grace"/>,
+    /// then ends whatever is left. A process is only touched if it still is the one that was
+    /// seen, by its start time. Returns how many had to be ended by force.
+    /// </summary>
+    public static int CloseProcesses(System.Collections.Generic.IReadOnlyDictionary<uint, DateTime> members, TimeSpan grace)
+    {
+        var open = new System.Collections.Generic.List<System.Diagnostics.Process>();
+        foreach (var (pid, started) in members)
+        {
+            if (Describe(pid).Started != started) continue; // gone, or the id belongs to something else now
+            try
+            {
+                var process = System.Diagnostics.Process.GetProcessById((int)pid);
+                process.CloseMainWindow();
+                open.Add(process);
+            }
+            catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception) { }
+        }
+        var deadline = DateTime.UtcNow + grace;
+        while (DateTime.UtcNow < deadline && open.Exists(p => !Exited(p))) System.Threading.Thread.Sleep(250);
+        var forced = 0;
+        foreach (var process in open)
+        {
+            try
+            {
+                if (!Exited(process)) { process.Kill(); forced++; }
+            }
+            catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception) { }
+            process.Dispose();
+        }
+        return forced;
+
+        static bool Exited(System.Diagnostics.Process p)
+        {
+            try { p.Refresh(); return p.HasExited; }
+            catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception) { return true; }
+        }
+    }
+
     static string? ExeOf(uint pid)
     {
         const uint QueryLimitedInformation = 0x1000;

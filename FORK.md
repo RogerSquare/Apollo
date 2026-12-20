@@ -227,6 +227,14 @@ Apollo runs as SYSTEM.
   ever changed or removed; hand-made apps are left alone, and a game whose name matches one is skipped.
 - **Covers**: Steam's cached portrait capsule (`appcache\librarycache\<id>\...`) converted to PNG in
   `%LOCALAPPDATA%\ApolloTray\covers`, because Apollo only serves PNG.
+- **Wide art**: beside each cover the tray also exports, unconverted, Steam's banner for the game
+  (`library_hero`) as `<cover>.wide.jpg` and the game's name as a picture (`logo`) as
+  `<cover>.logo.png`, for a client that shows a game in a wide frame and lays one over the other
+  (Pythia's library row). A game with no banner, or no name picture, gets Steam's header as the
+  wide file and no logo; a shortcut gets its wide grid art (`config\grid\<id>.png`), or its hero
+  and logo. `/appasset` serves them as `AssetIdx=1` (wide) and `AssetIdx=2` (logo) and answers
+  404 for a game that has none; `AssetIdx=0`, the only one stock clients ask for, is the cover as
+  before. Nothing in `apps.json` changes.
 - **When it writes**: only while nothing is running. Apollo reloads its app list on every save and
   that ends the running session, so the sync waits for an idle poll (start-up, then every 5 minutes,
   and right after the setting changes).
@@ -235,6 +243,19 @@ Apollo runs as SYSTEM.
 - **Game exit**: Apollo cannot see a Steam game exit (it only started the URL handler). While one of
   these apps is running the tray watches `RunningAppID`; once Steam has reported the game and then
   nothing for about 8 seconds, it ends the stream (`POST /api/apps/close`).
+- **Programs the owner added to Steam** ("Add a Non-Steam Game") are listed too, read from the
+  signed-in account's `userdata\<account>\config\shortcuts.vdf` (the account used last when Steam is
+  not running). Hidden entries are left out, and so are entries whose program is not a file on the
+  PC. Such an entry is marked `steam:shortcut:<id>`, launches with Steam's 64-bit id for it
+  (`steam://rungameid/<id << 32 | 0x02000000>`), and takes its cover from the art set for it in
+  Steam (`config\grid\<id>p.png`).
+  Steam's `RunningAppID` says nothing useful for these, so the tray follows the processes
+  (`GameFamily`): whatever runs from the program's folder, plus everything those start, because
+  many such entries are launchers that start the real game from elsewhere and exit. The game is
+  up when one of them has a window, and gone when none is left. A program that sits in a folder
+  unrelated programs share (Windows, Downloads, a drive's root) is followed by itself, not by
+  folder. On quit, Apollo's undo command closes by folder as far as that is safe, and the tray
+  closes whatever else the family left running. It does not do that after Apollo itself restarts.
 - **Testing**: `ApolloTray.exe --scan-steam` and `--plan-steam` write
   `%LOCALAPPDATA%\ApolloTray\steam-report.json` (the games found; with `--plan`, also what would be
   added, updated or removed) and exit. Neither writes to Apollo.

@@ -85,7 +85,8 @@ public sealed class SteamCatalog
         foreach (var game in games)
         {
             wanted.Add(game.AppId);
-            var cover = SteamLibrary.EnsureCover(steamPath!, game.AppId) ?? "";
+            var cover = SteamLibrary.EnsureCover(steamPath!, game) ?? "";
+            SteamLibrary.EnsureWide(steamPath!, game);
             if (managed.TryGetValue(game.AppId, out var existing))
             {
                 if (NeedsUpdate(existing, game, cover, closeScript))
@@ -107,7 +108,8 @@ public sealed class SteamCatalog
             var name = app["name"]?.GetValue<string>() ?? $"Steam app {id}";
             // A game on a drive that is unplugged right now is not uninstalled.
             var library = (app[LibraryKey] ?? app[LegacyLibraryKey])?.GetValue<string>();
-            if (enabled && library != null && !Directory.Exists(Path.Combine(library, "steamapps")))
+            // (A shortcut has no library folder: when it is gone from Steam, it is gone.)
+            if (enabled && !string.IsNullOrEmpty(library) && !Directory.Exists(Path.Combine(library, "steamapps")))
             {
                 skipped.Add($"{name}: its library {library} is not available, keeping it");
                 continue;
@@ -151,7 +153,12 @@ public sealed class SteamCatalog
     static int? SteamIdOf(JsonObject app)
     {
         var source = (app[SourceKey] ?? app[LegacySourceKey])?.GetValue<string>();
-        return source != null && source.StartsWith("steam:", StringComparison.Ordinal) && int.TryParse(source.AsSpan(6), out var id) ? id : null;
+        if (source == null) return null;
+        // "steam:shortcut:<id>" is a program the owner added to Steam; it is keyed like SteamShortcut.CatalogId.
+        const string shortcut = "steam:shortcut:";
+        if (source.StartsWith(shortcut, StringComparison.Ordinal))
+            return uint.TryParse(source.AsSpan(shortcut.Length), out var shortcutId) ? unchecked((int)(shortcutId | 0x80000000)) : null;
+        return source.StartsWith("steam:", StringComparison.Ordinal) && int.TryParse(source.AsSpan(6), out var id) ? id : null;
     }
 
     /// <summary>The close-game script an existing app (the owner's "Steam" entry) already uses.</summary>
@@ -172,8 +179,18 @@ public sealed class SteamCatalog
         return null;
     }
 
-    static string UndoCommand(string script, int appId) =>
-        $"powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \"{script}\" -AppId {appId}";
+    /// <summary>
+    /// What Apollo runs when the app is quit, so the game does not stay open on the PC. A Steam
+    /// game is found through its manifest. A shortcut is closed by its folder; one that sits in a
+    /// shared folder gets no command, and the tray, which follows its processes, closes it.
+    /// </summary>
+    static string? UndoCommand(string? script, SteamGame game)
+    {
+        if (script == null) return null;
+        const string run = "powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File";
+        if (game.Shortcut == null) return $"{run} \"{script}\" -AppId {game.AppId}";
+        return game.Shortcut.Scope == game.Shortcut.Exe ? null : $"{run} \"{script}\" -Folder \"{game.Shortcut.Scope}\"";
+    }
 
     static bool NeedsUpdate(JsonObject existing, SteamGame game, string cover, string? closeScript)
     {
@@ -181,9 +198,10 @@ public sealed class SteamCatalog
         if (existing["name"]?.GetValue<string>() != game.Name) return true;
         if ((existing["image-path"]?.GetValue<string>() ?? "") != cover) return true;
         if ((existing[LibraryKey]?.GetValue<string>() ?? "") != game.Library) return true;
+        var launch = (existing["detached"] as JsonArray)?.FirstOrDefault()?.GetValue<string>();
+        if (launch != game.LaunchUrl) return true;
         var undo = (existing["prep-cmd"] as JsonArray)?.FirstOrDefault()?["undo"]?.GetValue<string>();
-        var wantedUndo = closeScript != null ? UndoCommand(closeScript, game.AppId) : null;
-        return undo != wantedUndo;
+        return undo != UndoCommand(closeScript, game);
     }
 
     /// <summary>
@@ -198,7 +216,7 @@ public sealed class SteamCatalog
             ["name"] = game.Name,
             ["uuid"] = existing?["uuid"]?.GetValue<string>() ?? "",
             ["cmd"] = "",
-            ["detached"] = new JsonArray($"steam://rungameid/{game.AppId}"),
+            ["detached"] = new JsonArray(game.LaunchUrl),
             ["image-path"] = cover,
             ["output"] = "",
             ["gamepad"] = "",
@@ -215,12 +233,12 @@ public sealed class SteamCatalog
             ["virtual-display"] = existing?["virtual-display"]?.GetValue<bool>() ?? false,
             ["scale-factor"] = existing?["scale-factor"]?.GetValue<int>() ?? 100,
             ["state-cmd"] = new JsonArray(),
-            [SourceKey] = $"steam:{game.AppId}",
+            [SourceKey] = game.Source,
             [LibraryKey] = game.Library,
             [TemplateKey] = Template,
         };
-        if (closeScript != null)
-            app["prep-cmd"] = new JsonArray(new JsonObject { ["do"] = "", ["undo"] = UndoCommand(closeScript, game.AppId), ["elevated"] = false });
+        if (UndoCommand(closeScript, game) is string undo)
+            app["prep-cmd"] = new JsonArray(new JsonObject { ["do"] = "", ["undo"] = undo, ["elevated"] = false });
         return app;
     }
 }

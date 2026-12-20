@@ -77,6 +77,6 @@ public sealed class GameStateReporter
     {
         var steam = SteamLibrary.SteamPath();
         if (steam == null) return new Dictionary<int, string>();
-        return SteamLibrary.Scan(steam).ToDictionary(g => g.AppId, g => Path.Combine(g.Library, "steamapps", "common", g.InstallDir));
+        return SteamLibrary.Scan(steam).ToDictionary(g => g.AppId, g => g.Folder);
     }
 }
