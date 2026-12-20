@@ -362,3 +362,10 @@ build-tests\tests\test_sunshine.exe --gtest_filter=HostPolicy*
   Apollo's own nvhttp signatures.
 - Host policy: `src/host_policy.{h,cpp}` (new), `config.{h,cpp}`, `crypto.h`, `nvhttp.{h,cpp}`,
   `confighttp.cpp`, `tests/unit/test_host_policy.cpp`.
+- `src/process.cpp`: one thread at a time ends the running app or replaces the app list
+  (`lifecycle_mutex`). Upstream lets a second thread run `terminate()` beside the first and lets
+  an app saved through the API (`refresh`) move a new `proc_t` over the one being ended.
+  `running()` reports nothing running from the first moment of `terminate()`, while the undo
+  commands still have seconds to go, so a companion that waits for "nothing running" before it
+  saves an app (the tray's Steam catalog) arrives exactly then. Seen 2026-12-19 23:38: the undo
+  commands ran twice, then an access violation, and the service restarted Apollo.

@@ -56,6 +56,16 @@ namespace proc {
   // can run from inside execute(). File-scope so proc_t stays movable.
   static std::recursive_timed_mutex host_mutex;
 
+  // Fork: one thread at a time ends the running app or replaces the app list. Ending an app
+  // runs its undo commands, which takes seconds, and until now nothing stopped a second thread
+  // from starting the same work or from moving a new proc_t over the one being ended: saving
+  // an app through the API does both (refresh), and running() reports nothing running from
+  // the first moment of terminate(), so a companion that waits for "nothing running" before
+  // it saves arrives exactly then. Seen 2026-12-19: undo commands run twice, then an access
+  // violation. Not a member: proc_t is moved. Taken before host_mutex, never after it, except
+  // by try_lock.
+  static std::recursive_mutex lifecycle_mutex;
+
   proc_t proc;
 
   int input_only_app_id = -1;
@@ -641,7 +651,12 @@ namespace proc {
 
     // Perform cleanup actions now if needed
     if (_process) {
-      terminate();
+      // Fork: unless another thread is already ending the app. Callers can hold host_mutex,
+      // which that thread is about to want, so this must not wait for it.
+      std::unique_lock life_lg {lifecycle_mutex, std::try_to_lock};
+      if (life_lg.owns_lock()) {
+        terminate();
+      }
     }
 
     return 0;
@@ -1086,6 +1101,9 @@ namespace proc {
   }
 
   void proc_t::terminate(bool immediate, bool needs_refresh) {
+    // Fork: see lifecycle_mutex. A second caller waits here and then finds nothing left to end.
+    std::lock_guard life_lg {lifecycle_mutex};
+
     std::error_code ec;
     placebo = false;
 
@@ -1969,6 +1987,9 @@ namespace proc {
   }
 
   void refresh(const std::string &file_name, bool needs_terminate) {
+    // Fork: see lifecycle_mutex. The app list is not replaced under a terminate() in progress.
+    std::lock_guard life_lg {lifecycle_mutex};
+
     if (needs_terminate) {
       proc.terminate(false, false);
     }
