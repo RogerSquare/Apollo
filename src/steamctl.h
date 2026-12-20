@@ -32,7 +32,7 @@ namespace steamctl {
   /**
    * @brief Open the relay for a streaming device, replacing any relay that is open.
    * @param device_uuid The paired device, as its session knows it.
-   * @return The key its datagrams must be signed with, as hex, or nothing when not available.
+   * @return The key its datagrams must be signed with, as hex with the last byte first, or nothing when not available.
    */
   std::optional<std::string> open(const std::string &device_uuid);
 

@@ -74,8 +74,6 @@ namespace steamctl {
 
     // Bytes after the id of each input report the descriptor declares.
     const std::map<std::uint8_t, std::size_t> INPUT_SIZES = {{0x42, 53}, {0x43, 14}, {0x44, 5}, {0x45, 45}, {0x79, 1}, {0x7B, 12}};
-    constexpr std::uint8_t STATE_REPORT_CABLE = 0x42;
-    constexpr std::uint8_t STATE_REPORT_BLUETOOTH = 0x45;
 
     // Messages a host may send to the real controller: queries, and what Steam sets every time
     // it connects. Everything else is refused: factory reset, serial number, pairing, radio and
@@ -203,6 +201,12 @@ namespace steamctl {
       std::uint32_t last_input_sequence = 0;
       std::uint32_t last_hello_sequence = 0;
       bool input_logged = false;
+
+      // What went through, for one line when the controller is taken away.
+      std::atomic<std::uint64_t> reports_in {0};
+      std::atomic<std::uint64_t> requests_served {0};
+      std::atomic<std::uint64_t> haptics_out {0};
+      std::atomic<int> failed_checks {0};
 
       // The virtual device and the thread that serves what Steam asks of it.
       std::mutex device_mutex;
@@ -332,6 +336,7 @@ namespace steamctl {
               }
               auto ok = request(*link, T_SET, data, nullptr, 800ms);
               lib.CompleteWriteEvent(device, event, ok ? TRUE : FALSE);
+              ++link->requests_served;
               break;
             }
           case EVENT_GET_FEATURE:
@@ -343,12 +348,14 @@ namespace steamctl {
               } else {
                 lib.CompleteReadEvent(device, event, nullptr, 0);
               }
+              ++link->requests_served;
               break;
             }
           case EVENT_WRITE_REPORT:
             // Haptics. Many a second while a trackpad is touched, and one lost does not matter.
             transmit(*link, build(*link, T_WRITE, {(const char *) event->Data, event->DataLength}));
             lib.CompleteWriteEvent(device, event, TRUE);
+            ++link->haptics_out;
             break;
           default:
             lib.CompleteReadEvent(device, event, nullptr, 0);
@@ -362,7 +369,9 @@ namespace steamctl {
       }
       lib.StopDevice(device);
       lib.DestroyDevice(device);
-      BOOST_LOG(info) << "Virtual Steam Controller: removed"sv;
+      BOOST_LOG(info) << "Virtual Steam Controller: removed after "sv << link->reports_in.exchange(0) << " reports in, "sv
+                      << link->requests_served.exchange(0) << " requests from Steam answered, "sv
+                      << link->haptics_out.exchange(0) << " haptics commands passed on"sv;
     }
 
     /// Makes the virtual controller if it is not there. Called on the receiving thread.
@@ -411,12 +420,12 @@ namespace steamctl {
       if (report.empty()) {
         return;
       }
+      // Reports go to Steam as the streaming device sends them: it is the one that knows what
+      // the controller gave it, and it may dress a Bluetooth report as the cable's or not. (This
+      // used to turn the Bluetooth state report, 0x45, into the cable's 0x42 with zeros where
+      // the cable carries the controller's orientation; the owner found the trackpads "very
+      // weird" that way.)
       auto id = (std::uint8_t) report[0];
-      // Steam reads a cable-connected controller. The Bluetooth state report has the same
-      // layout as the cable one and is shorter, so it goes in under the cable's id.
-      if (id == STATE_REPORT_BLUETOOTH) {
-        id = STATE_REPORT_CABLE;
-      }
       auto size = INPUT_SIZES.find(id);
       if (size == INPUT_SIZES.end()) {
         return;
@@ -430,6 +439,7 @@ namespace steamctl {
         return;
       }
       uhid().SubmitInputReport(link.device, out.data(), (DWORD) (size->second + 1));
+      ++link.reports_in;
       if (!link.input_logged) {
         link.input_logged = true;
         BOOST_LOG(info) << "Virtual Steam Controller: input is arriving (report 0x"sv << util::hex((std::uint8_t) report[0]).to_string_view() << ", "sv << report.size() << " bytes)"sv;
@@ -474,6 +484,7 @@ namespace steamctl {
       end_device(*old, true);
     }
     BOOST_LOG(info) << "Virtual Steam Controller: relay opened for a streaming device"sv;
+    // Written last byte first, util::hex_vec's own order: clients read it that way round.
     return util::hex_vec(link->key);
 #else
     return std::nullopt;
@@ -513,6 +524,11 @@ namespace steamctl {
     auto signed_bytes = bytes - MAC_BYTES;
     auto mac = signature(link->key, data, signed_bytes);
     if (CRYPTO_memcmp(mac.data(), data + signed_bytes, MAC_BYTES) != 0) {
+      // Dropped without a word, this cost a whole test once (the device had the key's bytes in
+      // the wrong order). Say so, a few times for each stream.
+      if (link->failed_checks++ < 3) {
+        BOOST_LOG(warning) << "Virtual Steam Controller: a datagram's signature does not match this stream's key; dropped"sv;
+      }
       return;
     }
 
