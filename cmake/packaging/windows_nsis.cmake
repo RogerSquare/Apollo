@@ -9,17 +9,23 @@ set(CPACK_NSIS_INSTALLED_ICON_NAME "${PROJECT__DIR}\\\\${PROJECT_EXE}")
 # Install service
 SET(CPACK_NSIS_EXTRA_INSTALL_COMMANDS
         "${CPACK_NSIS_EXTRA_INSTALL_COMMANDS}
-        IfSilent +2 0
-        # ExecShell 'open' 'https://docs.lizardbyte.dev/projects/sunshine'
         nsExec::ExecToLog 'icacls \\\"$INSTDIR\\\" /reset'
         nsExec::ExecToLog '\\\"$INSTDIR\\\\scripts\\\\update-path.bat\\\" add'
         nsExec::ExecToLog '\\\"$INSTDIR\\\\drivers\\\\sudovda\\\\install.bat\\\"'
+        nsExec::ExecToLog '\\\"$INSTDIR\\\\drivers\\\\winuhid\\\\install.bat\\\"'
         nsExec::ExecToLog '\\\"$INSTDIR\\\\scripts\\\\migrate-config.bat\\\"'
         nsExec::ExecToLog '\\\"$INSTDIR\\\\scripts\\\\add-firewall-rule.bat\\\"'
         nsExec::ExecToLog \
           'powershell.exe -ExecutionPolicy Bypass -File \\\"$INSTDIR\\\\scripts\\\\install-gamepad.ps1\\\"'
+        nsExec::ExecToLog \
+          'powershell.exe -NoProfile -ExecutionPolicy Bypass -File \\\"$INSTDIR\\\\scripts\\\\first-install.ps1\\\" \
+           -InstallDir \\\"$INSTDIR\\\" -FileStem ${BRAND_FILE_STEM}'
         nsExec::ExecToLog '\\\"$INSTDIR\\\\scripts\\\\install-service.bat\\\"'
         nsExec::ExecToLog '\\\"$INSTDIR\\\\scripts\\\\autostart-service.bat\\\"'
+        ; The tray runs as the person signed in, not as the installer: Explorer starts it for them.
+        IfFileExists '$INSTDIR\\\\tray\\\\${BRAND_TRAY_EXE}.exe' 0 NoTray
+        Exec '\\\"$WINDIR\\\\explorer.exe\\\" \\\"$INSTDIR\\\\tray\\\\${BRAND_TRAY_EXE}.exe\\\"'
+        NoTray:
         NoController:
         ")
 
@@ -27,6 +33,8 @@ SET(CPACK_NSIS_EXTRA_INSTALL_COMMANDS
 # Uninstall service
 set(CPACK_NSIS_EXTRA_UNINSTALL_COMMANDS
         "${CPACK_NSIS_EXTRA_UNINSTALL_COMMANDS}
+        nsExec::ExecToLog 'taskkill /F /IM ${BRAND_TRAY_EXE}.exe'
+        DeleteRegValue HKCU 'Software\\\\Microsoft\\\\Windows\\\\CurrentVersion\\\\Run' '${BRAND_RUN_VALUE}'
         nsExec::ExecToLog '\\\"$INSTDIR\\\\scripts\\\\delete-firewall-rule.bat\\\"'
         nsExec::ExecToLog '\\\"$INSTDIR\\\\scripts\\\\uninstall-service.bat\\\"'
         nsExec::ExecToLog '\\\"$INSTDIR\\\\${BRAND_EXE}.exe\\\" --restore-nvprefs-undo'
@@ -42,6 +50,11 @@ set(CPACK_NSIS_EXTRA_UNINSTALL_COMMANDS
             /SD IDNO IDNO NoSudoVDA
             nsExec::ExecToLog '\\\"$INSTDIR\\\\drivers\\\\sudovda\\\\uninstall.bat\\\"'; skipped if no
         NoSudoVDA:
+        MessageBox MB_YESNO|MB_ICONQUESTION \
+            'Do you want to remove the Steam Controller driver?' \
+            /SD IDNO IDNO NoWinUHid
+            nsExec::ExecToLog '\\\"$INSTDIR\\\\drivers\\\\winuhid\\\\uninstall.bat\\\"'; skipped if no
+        NoWinUHid:
         MessageBox MB_YESNO|MB_ICONQUESTION \
             'Do you want to remove $INSTDIR (this includes the configuration, cover images, and settings)?' \
             /SD IDNO IDNO NoDelete

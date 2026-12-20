@@ -20,7 +20,20 @@ static class Brand
     public const string LogName = "pythia-host-tray.log";
     public const string SettingsKey = @"Software\Pythia Host";
     public const string RunValue = "Pythia Host";
-    public const string InstallFolder = @"C:\Program Files\Pythia Host";
+    public const string HostExe = "PythiaHost.exe";
+
+    /// <summary>
+    /// Where the host is installed. The installer puts the tray in a folder of the host's own,
+    /// so it is the folder above this program; a tray run from anywhere else assumes the usual place.
+    /// </summary>
+    public static string InstallFolder
+    {
+        get
+        {
+            var above = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, ".."));
+            return File.Exists(Path.Combine(above, HostExe)) ? above : @"C:\Program Files\Pythia Host";
+        }
+    }
 
     // What a set-up from before the rename used. Read to carry it over, never written.
     public const string LegacyDataFolder = "ApolloTray";

@@ -30,6 +30,39 @@ install(DIRECTORY "${SUNSHINE_SOURCE_ASSETS_DIR}/windows/drivers/sudovda"
         DESTINATION "drivers"
         COMPONENT sudovda)
 
+# Fork: the virtual Steam Controller's driver. Its install scripts are in the tree. The driver
+# package, the certificate it is signed with and WinUHid.dll are products of the WinUHid
+# project: scripts/fork/package.ps1 puts them in package-extra when there is such a build, and
+# an installer built without them simply offers no virtual Steam Controller.
+install(DIRECTORY "${SUNSHINE_SOURCE_ASSETS_DIR}/windows/drivers/winuhid"
+        DESTINATION "drivers"
+        COMPONENT winuhid)
+install(DIRECTORY "${CMAKE_BINARY_DIR}/package-extra/winuhid/"
+        DESTINATION "drivers/winuhid"
+        COMPONENT winuhid
+        OPTIONAL)
+install(FILES "${CMAKE_BINARY_DIR}/package-extra/WinUHid.dll"
+        DESTINATION "."
+        COMPONENT winuhid
+        OPTIONAL)
+
+# Fork: the tray app, published with everything it needs to run (scripts/fork/package.ps1).
+install(DIRECTORY "${CMAKE_BINARY_DIR}/package-extra/tray/"
+        DESTINATION "tray"
+        COMPONENT tray
+        OPTIONAL)
+
+# Fork: first-install defaults, the script that closes a Steam game on quit, the licence.
+install(DIRECTORY "${SUNSHINE_SOURCE_ASSETS_DIR}/windows/misc/setup/"
+        DESTINATION "scripts"
+        COMPONENT assets)
+install(FILES "${CMAKE_SOURCE_DIR}/scripts/fork/close-steam-game.ps1"
+        DESTINATION "scripts"
+        COMPONENT assets)
+install(FILES "${CMAKE_SOURCE_DIR}/LICENSE" "${CMAKE_SOURCE_DIR}/NOTICE"
+        DESTINATION "."
+        COMPONENT application)
+
 # Fork: the scripts are copied into the build with the product's names filled in
 # (cmake/prep/branding.cmake) and installed from there.
 brand_configure_scripts("${SUNSHINE_SOURCE_ASSETS_DIR}/windows/misc/service" BRANDED_SERVICE_SCRIPTS)
@@ -111,6 +144,15 @@ set(CPACK_COMPONENT_ASSETS_REQUIRED true)
 set(CPACK_COMPONENT_SUDOVDA_DISPLAY_NAME "SudoVDA")
 set(CPACK_COMPONENT_SUDOVDA_DESCRIPTION "Driver required for Virtual Display to function.")
 set(CPACK_COMPONENT_SUDOVDA_GROUP "Drivers")
+
+# Fork: the virtual Steam Controller's driver and the tray app
+set(CPACK_COMPONENT_WINUHID_DISPLAY_NAME "Steam Controller driver")
+set(CPACK_COMPONENT_WINUHID_DESCRIPTION "Lets a Steam Controller connected to the headset show up in Steam on this PC.")
+set(CPACK_COMPONENT_WINUHID_GROUP "Drivers")
+set(CPACK_COMPONENT_TRAY_DISPLAY_NAME "${BRAND_NAME} in the system tray")
+set(CPACK_COMPONENT_TRAY_DESCRIPTION "Status, your devices and your Steam games. Sets up ${BRAND_NAME} the first time.")
+set(CPACK_COMPONENT_TRAY_GROUP "Core")
+set(CPACK_COMPONENT_TRAY_REQUIRED true)
 set(CPACK_COMPONENT_SUDOVDA_REQUIRED true)
 
 # audio tool
