@@ -809,8 +809,9 @@ namespace nvhttp {
 
         BOOST_LOG(debug) << sess.client.cert;
         // Fork: a new attempt replaces one left behind. Moonlight clients all send the same
-        // uniqueid, and upstream's emplace kept the session of a device that had given up, with
-        // that device's certificate, so the next device to try could not pair until a restart.
+        // uniqueid, and upstream's emplace kept the session of an attempt that was never
+        // finished (a wrong PIN, a device that gave up), with its certificate and its place in
+        // the exchange. The next attempt then failed once more before one could succeed.
         const auto session_id = sess.client.uniqueID;
         auto ptr = map_id_sess.insert_or_assign(session_id, std::move(sess)).first;
 

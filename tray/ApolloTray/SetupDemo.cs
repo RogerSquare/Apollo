@@ -353,6 +353,13 @@ static class SetupSelfTest
             Check("pair page: with a device paired the way on is Next", w.Main == ("Next", true));
             w.Close();
 
+            b = Pc(); b.Host = SetupScenes.Answer(SetupScenes.Info(devices: new[] { SetupScenes.Vision() }));
+            w = await Open(b, SetupWindow.Page.Pair);
+            w.TypeDigits("1234");
+            await w.MainAsync();
+            Check("pair page: a device paired before is not taken for the new one", w.TextShown().Contains("That did not pair"), w.TextShown());
+            w.Close();
+
             b = Pc(); b.Host = new HostAnswer(true, null);
             w = await Open(b, SetupWindow.Page.Pair);
             w.TypeDigits("1234");

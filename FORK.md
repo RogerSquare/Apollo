@@ -154,6 +154,27 @@ POST /api/session/host-policy    {display?, mute_wavelink?}  applies to the runn
                                   as that device's override (web-UI launches: live only). status false when idle.
 ```
 
+About this PC, for the tray's setup window (reads only):
+
+```text
+GET  /api/host                   -> { name, version, address,
+                                      encoder: {name, hardware, hevc, av1, hdr},
+                                      virtual_display,
+                                      pairing: {waiting, name, seconds},
+                                      devices: [{uuid, name, can_play}] }
+POST /api/pin                    {pin, name, rights?}  rights: "play" gives the device every input and
+                                  list, view and launch. Left out: upstream's rule (everything for the
+                                  first device, view and list for the rest, whose game starts are refused)
+```
+
+`encoder` is what the last probe chose; `hardware` is false for the software encoder and when nothing
+worked. `pairing` is a device that asked to pair and waits for its PIN: `name` is what it called itself,
+`seconds` how long ago it asked. A device that gives up while its PIN is on screen is never heard from
+again, so whoever reads this should stop believing an old request. An empty `name` in `/api/pin` keeps
+the device's own. The PIN goes to the device that asked last, and a new attempt replaces one left behind
+(Moonlight clients all send the same `uniqueid`; upstream kept the old session, with the old device's
+certificate, so the attempt after a wrong PIN failed once more).
+
 `app.policy` is what the session wants; `app.applied_display` is the topology right now (stock while paused).
 Live changes switch topology in place (stock <-> primary <-> exclusive); a change made while paused is
 applied on resume. `mute_wavelink` is state only in Apollo; Handoff acts on it.
@@ -300,7 +321,21 @@ right-click a native menu. Talks to Apollo only through the local token API abov
   a game, everything playing in Windows' media controls (a browser video, Spotify) is paused. Works
   streaming or not. `--pause-media` runs the pause once and exits (testing).
 - **Show Steam games in Apollo** (menu toggle, default off): see "Steam catalog" below.
-- Menu: the same toggles, Disconnect, Open Apollo settings, Start with Windows, Quit.
+- Menu: the same toggles, Disconnect, Setup, Open Apollo settings, Start with Windows, Quit.
+- **Setup window** (`SetupWindow`, `Setup.cs`): five steps in the product's black and gold. What this
+  PC can do (`/api/host`; no hardware encoder stops here with the reason), what happens to the desk
+  monitor while playing (the global host policy; the speakers question only where Handoff is
+  installed, since nothing else acts on it), Steam and the optional library key (tried before it is
+  saved, never shown), pairing (four digit boxes; says who is asking, gives this PC's address, and
+  tells a wrong PIN from nobody asking by whether a new device appears), and a summary.
+  It opens by itself on the first start of the tray for a Windows account, never on a PC that has
+  used the tray before, and is in the menu after that. `--setup` opens it in the running tray;
+  `--setup=play|games|pair|ready` opens it at that step.
+  Everything it shows comes through `ISetupBackend`, so it can be drawn and stepped through with no
+  host, Steam account or headset (all three modes show no window and change nothing):
+  `--setup-shots <folder>` draws every screen and state into PNG files, `--setup-selftest <file>`
+  steps through them against made-up PCs, `--check-pc <file>` writes what the first step would say
+  about this PC.
 - Log: `%LOCALAPPDATA%\ApolloTray\apollotray.log`. Re-launching the exe opens the flyout; `--menu` opens the menu.
 
 ```powershell
@@ -417,6 +452,10 @@ build-tests\tests\test_sunshine.exe --gtest_filter=HostPolicy*
   Apollo's own nvhttp signatures.
 - Host policy: `src/host_policy.{h,cpp}` (new), `config.{h,cpp}`, `crypto.h`, `nvhttp.{h,cpp}`,
   `confighttp.cpp`, `tests/unit/test_host_policy.cpp`.
+- Pairing (`nvhttp.{h,cpp}`, `confighttp.cpp`, `video.{h,cpp}`): `/api/host`, the `rights` option of
+  `/api/pin`, the list of devices waiting for a PIN (its own lock: it is read from the web console's
+  thread while pairings come and go on nvhttp's), and `insert_or_assign` where upstream's `emplace`
+  kept a pairing session a device had left behind.
 - `src/process.cpp`: one thread at a time ends the running app or replaces the app list
   (`lifecycle_mutex`). Upstream lets a second thread run `terminate()` beside the first and lets
   an app saved through the API (`refresh`) move a new `proc_t` over the one being ended.
