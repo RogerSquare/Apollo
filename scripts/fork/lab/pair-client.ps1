@@ -129,10 +129,10 @@ try {
     $secure = "https://${Server}:47984"
     $fifth = Get-Answer "$secure/pair?uniqueid=$UniqueId&devicename=$([Uri]::EscapeDataString($Name))&updateState=1&phrase=pairchallenge" 30 $cert
     Say "encrypted port says paired=$($fifth.root.paired)"
-    # Nothing more is asked over the encrypted port: a second connection from this client is
-    # refused while the channel is being set up (Windows offers to resume the first one, which
-    # the host's TLS library does not take from a client that shows a certificate). Moonlight
-    # clients do not do that, and what the device may do is read from the host instead.
+    # Nothing more is asked over the encrypted port. A second request from this client (the
+    # app list) failed with "Could not create SSL/TLS secure channel" on 2026-12-20, straight
+    # after the one above had worked. Why was not looked into: it is this stand-in and Windows'
+    # own TLS, not a Moonlight client, and what a device may do is read from the host instead.
     Say 'RESULT: paired'
     exit 0
 } catch {
