@@ -10,6 +10,7 @@
 #include <mutex>
 #include <set>
 #include <string>
+#include <algorithm>
 #include <utility>
 #include <string>
 
@@ -1641,6 +1642,128 @@ namespace nvhttp {
     tree.put("root.<xmlattr>.status_code", 200);
   }
 
+  // The owner's games that are not installed (fork). Apollo cannot know them: a companion app
+  // that can ask the store (the tray app, with the owner's own key for Steam's web service)
+  // posts the list to the local API, and it is kept here, in memory only, for paired clients.
+  // A client may ask for one of them to be installed; the companion app collects those requests
+  // and does the asking of the store, since that has to happen in the owner's session.
+  static std::mutex owned_library_mutex;
+  static std::string owned_library_json;
+  static std::set<int> owned_library_ids;
+  static std::vector<int> install_requests;
+
+  bool set_owned_library(const std::string &json) {
+    try {
+      auto tree = nlohmann::json::parse(json);
+      if (!tree.is_object() || !tree.contains("games") || !tree["games"].is_array()) {
+        return false;
+      }
+      std::set<int> ids;
+      for (auto &game : tree["games"]) {
+        if (game.is_object() && game.contains("appid") && game["appid"].is_number_integer()) {
+          ids.insert(game["appid"].get<int>());
+        }
+      }
+      std::lock_guard lg {owned_library_mutex};
+      owned_library_json = tree.dump();
+      owned_library_ids = std::move(ids);
+      return true;
+    } catch (std::exception &) {
+      return false;
+    }
+  }
+
+  std::vector<int> take_install_requests() {
+    std::lock_guard lg {owned_library_mutex};
+    return std::exchange(install_requests, {});
+  }
+
+  int install_request_count() {
+    std::lock_guard lg {owned_library_mutex};
+    return (int) install_requests.size();
+  }
+
+  /**
+   * @brief The games the owner has but has not installed (fork), as JSON.
+   * @param response The HTTP response object.
+   * @param request The HTTP request object.
+   *
+   * `{"games":[{"appid":620,"name":"Portal 2",...}]}`, or an empty list when no companion app
+   * has reported one.
+   *
+   * @api_examples{/library| GET| null}
+   */
+  void library(resp_https_t response, req_https_t request) {
+    print_req<SunshineHTTPS>(request);
+
+    auto named_cert_p = get_verified_cert(request);
+    SimpleWeb::CaseInsensitiveMultimap headers;
+    headers.emplace("Content-Type", "application/json");
+    response->close_connection_after_response = true;
+    if (!(named_cert_p->perm & PERM::list)) {
+      response->write(SimpleWeb::StatusCode::client_error_forbidden, "{\"games\":[]}", headers);
+      return;
+    }
+    std::string body;
+    {
+      std::lock_guard lg {owned_library_mutex};
+      body = owned_library_json;
+    }
+    response->write(SimpleWeb::StatusCode::success_ok, body.empty() ? std::string {"{\"games\":[]}"} : body, headers);
+  }
+
+  /**
+   * @brief Ask for one of those games to be installed on this PC (fork).
+   * @param response The HTTP response object.
+   * @param request The HTTP request object.
+   *
+   * Only a game on the reported list can be asked for, and only by a client allowed to launch
+   * apps. The request waits for the companion app, which asks the store; nothing here installs
+   * anything.
+   *
+   * @api_examples{/library/install?appid=620| GET| null}
+   */
+  void library_install(resp_https_t response, req_https_t request) {
+    print_req<SunshineHTTPS>(request);
+
+    pt::ptree tree;
+    auto g = util::fail_guard([&]() {
+      std::ostringstream data;
+
+      pt::write_xml(data, tree);
+      response->write(data.str());
+      response->close_connection_after_response = true;
+    });
+
+    auto named_cert_p = get_verified_cert(request);
+    if (!(named_cert_p->perm & PERM::launch)) {
+      tree.put("root.<xmlattr>.status_code", 403);
+      tree.put("root.<xmlattr>.status_message", "Permission denied");
+      return;
+    }
+
+    auto args = request->parse_query_string();
+    int app_id = 0;
+    try {
+      app_id = std::stoi(get_arg(args, "appid", "0"));
+    } catch (std::exception &) {
+      app_id = 0;
+    }
+
+    std::lock_guard lg {owned_library_mutex};
+    if (app_id <= 0 || !owned_library_ids.contains(app_id)) {
+      tree.put("root.<xmlattr>.status_code", 404);
+      tree.put("root.<xmlattr>.status_message", "Not a game on the reported list");
+      return;
+    }
+    if (std::find(install_requests.begin(), install_requests.end(), app_id) == install_requests.end() && install_requests.size() < 16) {
+      install_requests.push_back(app_id);
+    }
+    BOOST_LOG(info) << "A client asked for app "sv << app_id << " to be installed; waiting for the companion app"sv;
+    tree.put("root.queued", 1);
+    tree.put("root.<xmlattr>.status_code", 200);
+  }
+
   // Clients that have used /hostpolicy (fork). Kept in memory only: a client that manages its
   // own policy asks again before every launch.
   static std::mutex self_managed_mutex;
@@ -2012,6 +2135,8 @@ namespace nvhttp {
     https_server.resource["^/cancel$"]["GET"] = cancel;
     https_server.resource["^/hostpolicy$"]["GET"] = hostpolicy;
     https_server.resource["^/gamestate$"]["GET"] = gamestate;
+    https_server.resource["^/library$"]["GET"] = library;
+    https_server.resource["^/library/install$"]["GET"] = library_install;
     https_server.resource["^/bitrate$"]["GET"] = bitrate;
     https_server.resource["^/actions/clipboard$"]["GET"] = getClipboard;
     https_server.resource["^/actions/clipboard$"]["POST"] = setClipboard;

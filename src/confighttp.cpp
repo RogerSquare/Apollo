@@ -1251,6 +1251,8 @@ namespace confighttp {
       {"sessions", std::move(sessions)},
       {"app", std::move(app)},
       {"global", host_settings_to_json(config::host)},
+      // fork: installs that paired clients have asked for and no companion app has taken yet
+      {"install_requests", nvhttp::install_request_count()},
     };
   }
 
@@ -1269,6 +1271,57 @@ namespace confighttp {
     }
 
     send_response(response, session_json());
+  }
+
+  /**
+   * @brief Report the games the owner has but has not installed (fork).
+   *
+   * For a companion app that can ask the store (the tray app). The list is kept in memory and
+   * handed to paired clients over /library on the paired port. Post it again after Apollo
+   * restarts.
+   *
+   * @code{.json}
+   * { "games": [ { "appid": 620, "name": "Portal 2", "minutes": 0, "last": 0 } ] }
+   * @endcode
+   *
+   * @api_examples{/api/library| POST| {"games":[]}}
+   */
+  void updateOwnedLibrary(resp_https_t response, req_https_t request) {
+    if (!validateContentType(response, request, "application/json") || !authenticate(response, request)) {
+      return;
+    }
+
+    print_req(request);
+
+    std::stringstream ss;
+    ss << request->content.rdbuf();
+    nlohmann::json output_tree;
+    output_tree["status"] = nvhttp::set_owned_library(ss.str());
+    if (!output_tree["status"].get<bool>()) {
+      bad_request(response, request, "Expected an object with a \"games\" array");
+      return;
+    }
+    send_response(response, output_tree);
+  }
+
+  /**
+   * @brief Take the install requests paired clients have made (fork).
+   *
+   * Returns them once: the companion app that takes them is the one that acts on them.
+   *
+   * @api_examples{/api/library/requests/take| POST| {}}
+   */
+  void takeInstallRequests(resp_https_t response, req_https_t request) {
+    if (!validateContentType(response, request, "application/json") || !authenticate(response, request)) {
+      return;
+    }
+
+    print_req(request);
+
+    nlohmann::json output_tree;
+    output_tree["status"] = true;
+    output_tree["appids"] = nvhttp::take_install_requests();
+    send_response(response, output_tree);
   }
 
   /**
@@ -2016,6 +2069,8 @@ namespace confighttp {
     server.resource["^/api/session$"]["GET"] = getSession;
     server.resource["^/api/session/host-policy$"]["POST"] = updateSessionHostPolicy;
     server.resource["^/api/session/game-state$"]["POST"] = updateSessionGameState;
+    server.resource["^/api/library$"]["POST"] = updateOwnedLibrary;
+    server.resource["^/api/library/requests/take$"]["POST"] = takeInstallRequests;
     server.resource["^/api/clients/unpair$"]["POST"] = unpair;
     server.resource["^/api/clients/disconnect$"]["POST"] = disconnect;
     server.resource["^/api/covers/upload$"]["POST"] = uploadCover;

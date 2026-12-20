@@ -33,6 +33,9 @@ public partial class App : Application
     string? _gameStateSent;
     DateTime _nextCatalogSync = DateTime.MinValue;
     bool _syncingCatalog;
+    /// <summary>What Apollo was last given as the not-installed list, so it is only sent when it changes. Null: send it.</summary>
+    string? _librarySent;
+    bool _installing;
     bool _polling;
 
     const string ShowEvent = @"Local\ApolloTray.Show";
@@ -112,7 +115,14 @@ public partial class App : Application
         try
         {
             var next = await _api.GetStatusAsync();
-            if (next.Reachable != _status.Reachable) Log.Info(next.Reachable ? "Apollo reachable" : "Apollo not reachable");
+            if (next.Reachable != _status.Reachable)
+            {
+                Log.Info(next.Reachable ? "Apollo reachable" : "Apollo not reachable");
+                // Apollo keeps the not-installed list in memory only: after a restart it needs it again.
+                _librarySent = null;
+                if (next.Reachable) _nextCatalogSync = DateTime.MinValue;
+            }
+            if (next.Reachable && next.InstallRequests > 0) _ = InstallRequestedAsync();
             if ((next.Stream?.Name) != (_status.Stream?.Name)) Log.Info(next.Stream != null ? $"Streaming to {next.Stream.Name}" : "Not streaming");
             var connected = next.Stream != null && next.Stream.Uuid != _status.Stream?.Uuid;
             var previous = _status;
@@ -232,6 +242,7 @@ public partial class App : Application
         try
         {
             await RefreshOwnedIfDueAsync();
+            await PublishLibraryAsync();
             var enabled = SteamCatalog.Enabled;
             var plan = await Task.Run(() => _catalog.PlanAsync(_api, enabled));
             if (plan == null || plan.IsEmpty) return;
@@ -259,6 +270,56 @@ public partial class App : Application
         Log.Info(answer.Error == null
             ? $"Steam library: {answer.Games.Count} games listed for the account"
             : $"Steam library: not refreshed. {answer.Error}");
+    }
+
+    /// <summary>
+    /// Gives Apollo the owner's games that are not installed here, whenever that list has
+    /// changed: a new fetch, a game installed or removed, the key taken away (an empty list).
+    /// </summary>
+    async Task PublishLibraryAsync()
+    {
+        if (SteamLibrary.SteamPath() is not string steam) return;
+        var (owned, fetched) = SteamOwned.HasKey ? SteamOwned.Stored(SteamOwned.AccountId(steam)) : (Array.Empty<OwnedGame>(), default(DateTime));
+        var installed = await Task.Run(() => SteamLibrary.Scan(steam).Where(g => g.Shortcut == null).Select(g => g.AppId).ToList());
+        var missing = SteamOwned.NotInstalled(owned, installed);
+        var mark = $"{fetched:o}|{missing.Count}|{string.Join(",", installed.OrderBy(i => i))}";
+        if (mark == _librarySent) return;
+        if (await _api.SetLibraryAsync(missing))
+        {
+            _librarySent = mark;
+            Log.Info($"Steam library: gave Apollo {missing.Count} game(s) that are not installed here");
+        }
+    }
+
+    /// <summary>
+    /// A streaming device asked for games to be installed. Hand each to Steam, which shows its
+    /// own install window on this PC. Only games on the owner's fetched list that are in fact
+    /// not installed are passed on.
+    /// </summary>
+    async Task InstallRequestedAsync()
+    {
+        if (_installing) return;
+        _installing = true;
+        try
+        {
+            var asked = await _api.TakeInstallRequestsAsync();
+            if (asked.Count == 0 || SteamLibrary.SteamPath() is not string steam) return;
+            var (owned, _) = SteamOwned.Stored(SteamOwned.AccountId(steam));
+            var installed = SteamLibrary.Scan(steam).Where(g => g.Shortcut == null).Select(g => g.AppId);
+            var missing = SteamOwned.NotInstalled(owned, installed).ToDictionary(g => g.AppId);
+            foreach (var id in asked.Distinct())
+            {
+                if (!missing.TryGetValue(id, out var game))
+                {
+                    Log.Warn($"Steam library: a device asked to install app {id}, which is not on the list of games not installed. Ignored");
+                    continue;
+                }
+                Log.Info($"Steam library: a device asked to install \"{game.Name}\" ({id}); handing it to Steam");
+                Process.Start(new ProcessStartInfo($"steam://install/{id}") { UseShellExecute = true });
+            }
+        }
+        catch (Exception ex) { Log.Error("Steam library install request", ex); }
+        finally { _installing = false; }
     }
 
     void UpdateTray()
@@ -298,7 +359,11 @@ public partial class App : Application
             _ = PollAsync();
         }, Checked: SteamCatalog.Enabled, Radio: false));
         // The owner's whole Steam library, for the games that are not installed: needs their key.
-        items.Add(new("Steam library key…", () => SteamKeyWindow.Open(() => { })));
+        items.Add(new("Steam library key…", () => SteamKeyWindow.Open(() =>
+        {
+            _librarySent = null;
+            _ = PublishLibraryAsync();
+        })));
         if (!IsDevBuild) items.Add(new("Start with Windows", () => SetStartWithWindows(!StartsWithWindows), Checked: StartsWithWindows, Radio: false));
         items.Add(NativeMenu.Item.Separator);
         items.Add(new("Quit", Quit));

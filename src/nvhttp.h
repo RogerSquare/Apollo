@@ -7,6 +7,7 @@
 
 // standard includes
 #include <string>
+#include <vector>
 #include <chrono>
 #include <list>
 
@@ -325,4 +326,23 @@ namespace nvhttp {
    * @return The state last reported for the running app, or "none".
    */
   std::string game_state();
+
+  /**
+   * @brief Keep the list of games the owner has but has not installed (fork), as a companion
+   *        app reports it: a JSON object with a "games" array of {appid, name, ...}. Kept in
+   *        memory only and handed to paired clients over /library as it is.
+   * @return False when the text is not such an object.
+   */
+  bool set_owned_library(const std::string &json);
+
+  /**
+   * @brief Install requests made by paired clients over /library/install since the last call,
+   *        for the companion app to act on. Each is an app id from the list above.
+   */
+  std::vector<int> take_install_requests();
+
+  /**
+   * @return How many install requests are waiting to be taken.
+   */
+  int install_request_count();
 }  // namespace nvhttp

@@ -1,4 +1,6 @@
 using System;
+using System.Linq;
+using System.Collections.Generic;
 using System.IO;
 using System.Net;
 using System.Net.Http;
@@ -16,7 +18,8 @@ public sealed record StreamInfo(string Uuid, string Name, int Width, int Height,
 /// <param name="GameState">What Apollo holds about the game behind the app: none, starting, running or ended. Null on an Apollo without the feature.</param>
 public sealed record AppInfo(string Name, string ClientName, bool VirtualDisplay, bool Paused, string Display, bool MuteDesk, int TouchScale, string? DisplayName, bool ClientManagesPolicy = false, string? GameState = null);
 
-public sealed record ApolloStatus(bool Reachable, StreamInfo? Stream, AppInfo? App, string GlobalDisplay, bool GlobalMuteDesk, int GlobalTouchScale)
+/// <param name="InstallRequests">Installs that streaming devices have asked for and nobody has taken yet. 0 on an Apollo without the feature.</param>
+public sealed record ApolloStatus(bool Reachable, StreamInfo? Stream, AppInfo? App, string GlobalDisplay, bool GlobalMuteDesk, int GlobalTouchScale, int InstallRequests = 0)
 {
     public static readonly ApolloStatus Offline = new(false, null, null, "stock", false, 0);
     /// <summary>Something is running, so toggles change it live (also while paused between clients).</summary>
@@ -84,7 +87,8 @@ public sealed class ApolloApi : IDisposable
             }
 
             var g = root.GetProperty("global");
-            return new ApolloStatus(true, stream, app, g.GetProperty("display").GetString() ?? "stock", g.GetProperty("mute_wavelink").GetBoolean(), TouchScaleOf(g));
+            var installs = root.TryGetProperty("install_requests", out var ir) && ir.ValueKind == JsonValueKind.Number ? ir.GetInt32() : 0;
+            return new ApolloStatus(true, stream, app, g.GetProperty("display").GetString() ?? "stock", g.GetProperty("mute_wavelink").GetBoolean(), TouchScaleOf(g), installs);
         }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or JsonException or InvalidOperationException or System.Collections.Generic.KeyNotFoundException)
         {
@@ -137,6 +141,30 @@ public sealed class ApolloApi : IDisposable
 
     /// <summary>Removes an app. Ends a running session, like <see cref="SaveAppAsync"/>.</summary>
     public Task<bool> DeleteAppAsync(string uuid) => PostOkAsync("api/apps/delete", new { uuid });
+
+    /// <summary>
+    /// Gives Apollo the games the owner has but has not installed, for it to hand to streaming
+    /// devices. Names and numbers only: the key they were fetched with is not part of it.
+    /// </summary>
+    public Task<bool> SetLibraryAsync(IEnumerable<OwnedGame> games) => PostOkAsync("api/library", new
+    {
+        games = games.Select(g => new { appid = g.AppId, name = g.Name, minutes = g.MinutesPlayed, last = g.LastPlayed }).ToArray(),
+    });
+
+    /// <summary>The installs streaming devices have asked for since last asked. Each is handed out once.</summary>
+    public async Task<IReadOnlyList<int>> TakeInstallRequestsAsync()
+    {
+        try
+        {
+            using var doc = await SendAsync(HttpMethod.Post, "api/library/requests/take", "{}");
+            if (doc == null || !doc.RootElement.TryGetProperty("appids", out var ids) || ids.ValueKind != JsonValueKind.Array) return Array.Empty<int>();
+            return ids.EnumerateArray().Where(i => i.ValueKind == JsonValueKind.Number).Select(i => i.GetInt32()).ToList();
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or JsonException or InvalidOperationException)
+        {
+            return Array.Empty<int>();
+        }
+    }
 
     async Task<bool> PostOkAsync(string path, object body)
     {

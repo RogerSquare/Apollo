@@ -264,8 +264,16 @@ Apollo runs as SYSTEM.
   given to Apollo or a client. A new key is tried before it replaces the old one. The list is kept
   in `steam-owned.json` (app id, name, minutes played, last played) for the account it was fetched
   for, and fetched again when half a day old, only while nothing is streaming. "Remove the key"
-  deletes both files. So far the list goes no further than the tray: passing it to a client is
-  not built.
+  deletes both files.
+  The games on it that are not installed here go on to Apollo (`POST /api/library`, names and
+  numbers only), whenever that set changes and again after Apollo restarts, since Apollo keeps
+  it in memory. A paired client reads it at `GET /library` on the paired port (JSON,
+  `{"games":[{"appid","name","minutes","last"}]}`; needs the List Apps permission) and may ask
+  for one to be installed with `GET /library/install?appid=N` (needs Launch Apps; only an id on
+  the list is accepted). Apollo queues the request and counts it in `/api/session`
+  (`install_requests`); the tray takes it (`POST /api/library/requests/take`), checks the game
+  is on its own list and not installed, and hands it to Steam (`steam://install/N`), which
+  shows its install window on the PC. Nothing is installed without that window being answered.
 - **Testing**: `ApolloTray.exe --scan-steam` and `--plan-steam` write
   `%LOCALAPPDATA%\ApolloTray\steam-report.json` (the games found; with `--plan`, also what would be
   added, updated or removed) and exit. Neither writes to Apollo.
