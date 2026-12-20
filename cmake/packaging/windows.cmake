@@ -29,6 +29,13 @@ install(TARGETS sunshinesvc RUNTIME DESTINATION "tools" COMPONENT application)
 install(DIRECTORY "${SUNSHINE_SOURCE_ASSETS_DIR}/windows/drivers/sudovda"
         DESTINATION "drivers"
         COMPONENT sudovda)
+# Fork: the driver's two programs, SudoVDA.dll and nefconc.exe, are not in the repository (it
+# ignores every .dll and .exe). scripts/fork/package.ps1 puts them in package-extra after
+# checking the DLL against the driver's signed catalog.
+install(DIRECTORY "${CMAKE_BINARY_DIR}/package-extra/sudovda/"
+        DESTINATION "drivers/sudovda"
+        COMPONENT sudovda
+        OPTIONAL)
 
 # Fork: the virtual Steam Controller's driver. Its install scripts are in the tree. The driver
 # package, the certificate it is signed with and WinUHid.dll are products of the WinUHid

@@ -5,13 +5,18 @@
 #   2. Takes the virtual Steam Controller's driver package, its certificate and WinUHid.dll from
 #      a sibling checkout of WinUHid, when that has a build, into <build>\package-extra.
 #      Without one the installer is still made; it then offers no virtual Steam Controller.
-#   3. Runs CPack (NSIS). Result: <build>\cpack_artifacts\PythiaHostSetup.exe
+#   3. Takes the virtual screen driver's two programs, SudoVDA.dll and nefconc.exe, from
+#      -ScreenDriver: the repository has the driver's .inf, catalog and certificate but ignores
+#      every .dll and .exe. By default they come from an install on this PC. The DLL is checked
+#      against the driver's signed catalog, so a wrong one stops the build.
+#   4. Runs CPack (NSIS). Result: <build>\cpack_artifacts\PythiaHostSetup.exe
 #
 # Run scripts\fork\build.ps1 (or your own build into -BuildDir) first.
 # Keep this file ASCII-only (Windows PowerShell 5.1 without BOM).
 param(
     [string]$BuildDir = (Join-Path $PSScriptRoot '..\..\build'),
     [string]$WinUHid = (Join-Path $PSScriptRoot '..\..\..\winuhid\build'),
+    [string]$ScreenDriver = '',
     [string]$Msys = 'C:\msys64'
 )
 $ErrorActionPreference = 'Stop'
@@ -46,6 +51,30 @@ if (Test-Path (Join-Path $driver 'WinUHidDriver.inf')) {
 } else {
     Write-Host "No WinUHid build at ${WinUHid}: the installer will offer no virtual Steam Controller"
 }
+
+if (-not $ScreenDriver) {
+    $ScreenDriver = @('C:\Program Files\Pythia Host\drivers\sudovda', 'C:\Program Files\Apollo\drivers\sudovda') |
+        Where-Object { Test-Path (Join-Path $_ 'SudoVDA.dll') } | Select-Object -First 1
+}
+if (-not $ScreenDriver -or -not (Test-Path (Join-Path $ScreenDriver 'nefconc.exe'))) {
+    throw 'SudoVDA.dll and nefconc.exe were not found. Give their folder with -ScreenDriver (they ship in the installer of Apollo, under drivers\sudovda).'
+}
+Write-Host "Taking the virtual screen driver's programs from $ScreenDriver"
+# The catalog in the repository is what the installer ships and what Windows checks the DLL
+# against, so the DLL has to be the one that catalog was made for. A folder whose own catalog
+# is the same file, and whose DLL Windows accepts as signed, is that DLL.
+$treeCat = Join-Path $repo 'src_assets\windows\drivers\sudovda\sudovda.cat'
+$theirCat = Join-Path $ScreenDriver 'sudovda.cat'
+if (-not (Test-Path $theirCat) -or (Get-FileHash $theirCat).Hash -ne (Get-FileHash $treeCat).Hash) {
+    throw "The driver in $ScreenDriver is not the one the repository's catalog was made for (sudovda.cat differs)."
+}
+$signature = Get-AuthenticodeSignature (Join-Path $ScreenDriver 'SudoVDA.dll')
+if ($signature.Status -ne 'Valid') {
+    throw "Windows does not accept SudoVDA.dll in $ScreenDriver as signed ($($signature.Status)). Take it from a PC where the driver is installed."
+}
+$screen = Join-Path $extra 'sudovda'
+New-Item -ItemType Directory -Force $screen | Out-Null
+foreach ($name in 'SudoVDA.dll', 'nefconc.exe') { Copy-Item (Join-Path $ScreenDriver $name) $screen -Force }
 
 Write-Host 'Running CPack'
 $env:MSYSTEM = 'UCRT64'
