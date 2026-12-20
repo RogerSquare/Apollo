@@ -34,6 +34,7 @@
 #include "platform/common.h"
 #include "process.h"
 #include "rtsp.h"
+#include "steamctl.h"
 #include "stream.h"
 #include "system_tray.h"
 #include "utility.h"
@@ -1862,6 +1863,44 @@ namespace nvhttp {
     tree.put("root.<xmlattr>.status_code", 200);
   }
 
+  // fork: a paired client that holds a Steam Controller asks to have it presented on this PC
+  // as a virtual one (see steamctl.h). The answer carries the key its relay datagrams are
+  // signed with and the port they go to.
+  void steamcontroller(resp_https_t response, req_https_t request) {
+    print_req<SunshineHTTPS>(request);
+
+    pt::ptree tree;
+    auto g = util::fail_guard([&]() {
+      std::ostringstream data;
+
+      pt::write_xml(data, tree);
+      response->write(data.str());
+      response->close_connection_after_response = true;
+    });
+
+    auto named_cert_p = get_verified_cert(request);
+    if (!(named_cert_p->perm & PERM::input_controller)) {
+      tree.put("root.<xmlattr>.status_code", 403);
+      tree.put("root.<xmlattr>.status_message", "Permission denied");
+      return;
+    }
+
+    auto session = rtsp_stream::find_session(named_cert_p->uuid);
+    if (!session) {
+      tree.put("root.<xmlattr>.status_code", 404);
+      tree.put("root.<xmlattr>.status_message", "This client has no stream running");
+      return;
+    }
+
+    auto key = steamctl::open(named_cert_p->uuid);
+    tree.put("root.supported", key ? 1 : 0);
+    if (key) {
+      tree.put("root.key", *key);
+      tree.put("root.port", net::map_port(stream::AUDIO_STREAM_PORT));
+    }
+    tree.put("root.<xmlattr>.status_code", 200);
+  }
+
   void hostpolicy(resp_https_t response, req_https_t request) {
     print_req<SunshineHTTPS>(request);
 
@@ -2170,6 +2209,7 @@ namespace nvhttp {
     https_server.resource["^/library$"]["GET"] = library;
     https_server.resource["^/library/install$"]["GET"] = library_install;
     https_server.resource["^/bitrate$"]["GET"] = bitrate;
+    https_server.resource["^/steamcontroller$"]["GET"] = steamcontroller;
     https_server.resource["^/actions/clipboard$"]["GET"] = getClipboard;
     https_server.resource["^/actions/clipboard$"]["POST"] = setClipboard;
 
