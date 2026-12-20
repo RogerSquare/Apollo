@@ -256,6 +256,16 @@ Apollo runs as SYSTEM.
   unrelated programs share (Windows, Downloads, a drive's root) is followed by itself, not by
   folder. On quit, Apollo's undo command closes by folder as far as that is safe, and the tray
   closes whatever else the family left running. It does not do that after Apollo itself restarts.
+- **The whole library, installed or not** (menu: "Steam library key…"). The files on the PC only say
+  what is installed, so the tray asks Steam's web service (`IPlayerService/GetOwnedGames`) with a
+  key the owner makes for their own account at steamcommunity.com/dev/apikey and pastes into that
+  window. The key is kept in `%LOCALAPPDATA%\ApolloTray\steam-web-key.bin`, encrypted for the
+  Windows user (DPAPI), sent to api.steampowered.com and nowhere else, never logged, and never
+  given to Apollo or a client. A new key is tried before it replaces the old one. The list is kept
+  in `steam-owned.json` (app id, name, minutes played, last played) for the account it was fetched
+  for, and fetched again when half a day old, only while nothing is streaming. "Remove the key"
+  deletes both files. So far the list goes no further than the tray: passing it to a client is
+  not built.
 - **Testing**: `ApolloTray.exe --scan-steam` and `--plan-steam` write
   `%LOCALAPPDATA%\ApolloTray\steam-report.json` (the games found; with `--plan`, also what would be
   added, updated or removed) and exit. Neither writes to Apollo.

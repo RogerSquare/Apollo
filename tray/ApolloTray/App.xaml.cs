@@ -231,6 +231,7 @@ public partial class App : Application
         _nextCatalogSync = DateTime.UtcNow.AddMinutes(5);
         try
         {
+            await RefreshOwnedIfDueAsync();
             var enabled = SteamCatalog.Enabled;
             var plan = await Task.Run(() => _catalog.PlanAsync(_api, enabled));
             if (plan == null || plan.IsEmpty) return;
@@ -243,6 +244,21 @@ public partial class App : Application
         }
         catch (Exception ex) { Log.Error("Steam catalog", ex); }
         finally { _syncingCatalog = false; }
+    }
+
+    /// <summary>
+    /// Fetches the owner's Steam library again once the list kept is half a day old. Only with a
+    /// key stored, and only from here, where nothing is being streamed.
+    /// </summary>
+    static async Task RefreshOwnedIfDueAsync()
+    {
+        if (!SteamOwned.HasKey || SteamLibrary.SteamPath() is not string steam) return;
+        var (_, fetched) = SteamOwned.Stored(SteamOwned.AccountId(steam));
+        if (DateTime.UtcNow - fetched.ToUniversalTime() < SteamOwned.Fresh) return;
+        var answer = await SteamOwned.RefreshAsync(steam);
+        Log.Info(answer.Error == null
+            ? $"Steam library: {answer.Games.Count} games listed for the account"
+            : $"Steam library: not refreshed. {answer.Error}");
     }
 
     void UpdateTray()
@@ -281,6 +297,8 @@ public partial class App : Application
             _nextCatalogSync = DateTime.MinValue; // apply at the next idle poll
             _ = PollAsync();
         }, Checked: SteamCatalog.Enabled, Radio: false));
+        // The owner's whole Steam library, for the games that are not installed: needs their key.
+        items.Add(new("Steam library key…", () => SteamKeyWindow.Open(() => { })));
         if (!IsDevBuild) items.Add(new("Start with Windows", () => SetStartWithWindows(!StartsWithWindows), Checked: StartsWithWindows, Radio: false));
         items.Add(NativeMenu.Item.Separator);
         items.Add(new("Quit", Quit));
