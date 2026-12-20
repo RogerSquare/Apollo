@@ -69,16 +69,24 @@ function Get-ReachableLetter([int]$DiskNumber, [int]$PartitionNumber) {
     throw "No reachable drive letter for disk $DiskNumber partition $PartitionNumber"
 }
 function Format-Part($Partition, [string]$FileSystem, [string]$Label) {
-    $letter = Get-ReachableLetter $Partition.DiskNumber $Partition.PartitionNumber
-    $out = cmd.exe /c ("format.com {0}: /FS:{1} /Q /V:{2} /Y 2>&1" -f $letter, $FileSystem, $Label)
-    if ($LASTEXITCODE -ne 0) { throw ("format {0}: failed ({1}): {2}" -f $letter, $LASTEXITCODE, ($out -join ' ')) }
-    return $letter
+    # Formatted first, by number: a partition with no file system yet has no folder to open, so
+    # no letter given to it can be told from a dead one. The letter comes after.
+    $out = Invoke-Diskpart @("select disk $($Partition.DiskNumber)", "select partition $($Partition.PartitionNumber)", "format quick fs=$FileSystem label=$Label", 'exit')
+    if ($out -notmatch 'successfully formatted') { throw ("Formatting partition {0} as {1} failed: {2}" -f $Partition.PartitionNumber, $FileSystem, ($out -replace '\s+', ' ')) }
+    Start-Sleep -Seconds 2
+    return (Get-ReachableLetter $Partition.DiskNumber $Partition.PartitionNumber)
 }
 
 try {
     if (-not (Test-Path $Iso)) { throw "No ISO at $Iso" }
     if (Get-VM -Name $VmName -ErrorAction SilentlyContinue) { throw "A VM named $VmName exists already. Remove it first: Remove-VM $VmName -Force" }
-    if (Test-Path $Vhd) { throw "$Vhd exists already. Delete it first." }
+    if (Test-Path $Vhd) {
+        # Left by a run of this script that stopped part-way: no VM uses it.
+        try { Dismount-VHD -Path $Vhd -ErrorAction Stop } catch { }
+        Remove-Item $Vhd -Force
+        Log "Removed the disk file an earlier run left behind"
+    }
+    try { Dismount-DiskImage -ImagePath $Iso -ErrorAction Stop | Out-Null } catch { }
     if (-not (Get-VMSwitch -Name $Switch -ErrorAction SilentlyContinue)) { throw "No Hyper-V switch named '$Switch'" }
 
     # The password: random, kept in a file beside the VM, never shown.
@@ -105,7 +113,10 @@ try {
     Start-Sleep -Seconds 2
     $efi = New-Partition -DiskNumber $disk.Number -Size 260MB -GptType $EfiGuid
     $efiLetter = Format-Part $efi 'FAT32' 'System'
-    New-Partition -DiskNumber $disk.Number -Size 16MB -GptType $MsrGuid | Out-Null
+    # Initialize-Disk makes the reserved partition itself; add one only if it did not.
+    if (-not (Get-Partition -DiskNumber $disk.Number | Where-Object { $_.GptType -eq $MsrGuid })) {
+        New-Partition -DiskNumber $disk.Number -Size 16MB -GptType $MsrGuid | Out-Null
+    }
     $os = New-Partition -DiskNumber $disk.Number -UseMaximumSize -GptType $DataGuid
     if ((Get-Partition -DiskNumber $disk.Number -PartitionNumber $os.PartitionNumber).IsHidden) {
         Set-Partition -DiskNumber $disk.Number -PartitionNumber $os.PartitionNumber -IsHidden $false

@@ -30,6 +30,10 @@ $record = Join-Path $stateRoot 'moved-from-apollo.json'
 function Log($m) { $line = "[{0}] {1}" -f (Get-Date -Format s), $m; Write-Host $line; Add-Content $logFile $line }
 if (-not (Test-Path $record)) { throw "No record of a move at $record." }
 $moved = Get-Content $record -Raw | ConvertFrom-Json
+# A move made by the installer leaves no service name in its record, and its service belongs to
+# the installer: it is stopped and disabled here, and removed by uninstalling Pythia Host.
+$byInstaller = ($moved.by -eq 'installer')
+if (-not $moved.newService) { $moved | Add-Member -NotePropertyName newService -NotePropertyValue 'PythiaHostService' }
 
 Add-Type @"
 using System.Net; using System.Security.Cryptography.X509Certificates;
@@ -65,7 +69,7 @@ if ($new) {
     Start-Sleep -Seconds 2
     $newExe = Join-Path $moved.newDir 'PythiaHost.exe'
     if (Test-Path $newExe) { & $newExe --restore-nvprefs-undo | Out-Null }
-    & sc.exe delete $moved.newService | Out-Null
+    if ($byInstaller) { Set-Service $moved.newService -StartupType Disabled } else { & sc.exe delete $moved.newService | Out-Null }
 }
 
 # 3. Firewall back as it was.
