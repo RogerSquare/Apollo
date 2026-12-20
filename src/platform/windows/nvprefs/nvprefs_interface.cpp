@@ -3,6 +3,7 @@
  * @brief Definitions for nvidia preferences interface.
  */
 // standard includes
+#include "branding.h"
 #include <cassert>
 
 // local includes
@@ -12,7 +13,7 @@
 
 namespace {
 
-  const auto sunshine_program_data_folder = "Sunshine";
+  const auto sunshine_program_data_folder = BRAND_DATA_DIR;
   const auto nvprefs_undo_file_name = "nvprefs_undo.json";
 
 }  // namespace

@@ -69,12 +69,12 @@ public sealed class TouchMode
     {
         get
         {
-            using var k = Registry.CurrentUser.OpenSubKey(@"Software\ApolloTray");
+            using var k = Registry.CurrentUser.OpenSubKey(Brand.SettingsKey);
             return k?.GetValue("TouchScale") is int v && v > 0 ? v : 150;
         }
         private set
         {
-            using var k = Registry.CurrentUser.CreateSubKey(@"Software\ApolloTray");
+            using var k = Registry.CurrentUser.CreateSubKey(Brand.SettingsKey);
             k.SetValue("TouchScale", value, RegistryValueKind.DWord);
         }
     }

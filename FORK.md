@@ -1,4 +1,60 @@
-# RogerSquare/Apollo fork
+# Pythia Host (a fork of Apollo)
+
+The PC half of Pythia, the game streaming app for Apple Vision Pro. Built on
+[Apollo](https://github.com/ClassicOldSong/Apollo), which is built on
+[Sunshine](https://github.com/LizardByte/Sunshine); it speaks Moonlight's streaming protocol, so
+Moonlight clients connect to it as well. GPL-3.0, like all three.
+
+## The product's names
+
+What a person sees or finds on their PC is called Pythia Host. All of those names are in one
+place, `cmake/prep/branding.cmake`:
+
+| | |
+|---|---|
+| Program | `PythiaHost.exe`, service program `tools\PythiaHostService.exe` |
+| Windows service | `PythiaHostService`, shown as "Pythia Host" |
+| Install folder | `C:\Program Files\Pythia Host` |
+| Settings folder | `config\` in the install folder: `pythia-host.conf`, `pythia-host-state.json` (this PC's identity and the paired devices), `pythia-host.log`, `apps.json` |
+| Other folders | `%ProgramData%\Pythia Host` (local API token, NVIDIA undo file), `%LOCALAPPDATA%\Pythia Host` (the tray's files) |
+| Tray program | `PythiaHostTray.exe` (its names are in `tray/ApolloTray/Brand.cs`) |
+
+- The C++ source reads the names from a generated `branding.h` (`src/branding.h.in`), the install
+  scripts under `src_assets/windows/misc` have them filled in when they are copied into the build
+  (`@BRAND_...@`), and the installer's settings take them from the same file.
+- **Kept on purpose**: the source's own identifiers (CMake targets `sunshine` and `sunshinesvc`,
+  namespaces, file names in this repository, the tray's `ApolloTray` namespace and folder), so
+  that fixes from Apollo and Sunshine can still be carried over; driver ids
+  (`root\sudomaker\sudovda`, ViGEm, WinUHid); the protocol's constants; the keys inside the
+  settings file (`sunshine_name` and the rest); the `SUNSHINE_` and `APOLLO_` variables handed
+  to launched commands (the same values are also handed over as `PYTHIA_`).
+- **Read but never written**, for what was set up before the rename: a settings folder with
+  `sunshine.conf`, `sunshine_state.json` and `sunshine.log` has those files renamed at the first
+  start (a state or log file the settings name outright is left where they say); the local API
+  token is also written to `%ProgramData%\ApolloFork` where that folder exists, and the
+  `X-Apollo-Token` and `X-Apollo-Companion` headers are accepted beside `X-Pythia-Token` and
+  `X-Pythia-Companion`; the tray copies its stored Steam key, library list, touch-mode record
+  and settings from `%LOCALAPPDATA%\ApolloTray` and `HKCU\Software\ApolloTray` once.
+- Icons: `scripts/fork/make-icons.py` draws them (the wisps mark of the Vision Pro app).
+- The build keeps this machine's folder names out of the programs (`-ffile-prefix-map`).
+
+### Moving an Apollo install across
+
+```powershell
+.\scripts\fork\move-from-apollo.ps1      # UAC prompt; see the script's header for its seven steps
+.\scripts\fork\move-back-to-apollo.ps1   # undoes it from the record the move left
+```
+
+The move copies the old install into the new folder (settings and paired devices included),
+puts the renamed build over it, rewrites the old folder's path inside the copied app list,
+gives the old program's firewall rules to the new one with the same scope, creates the new
+service and disables the old one. It deletes nothing, and refuses while a device is streaming.
+
+---
+
+The rest of this file was written while the fork was still called Apollo and uses that name for
+the host throughout.
+
 
 Personal fork of [ClassicOldSong/Apollo](https://github.com/ClassicOldSong/Apollo), based on tag `v0.4.6`.
 Progress is tracked in the Atrium project **Apollo Fork**.
@@ -16,21 +72,20 @@ Prerequisites: MSYS2 at `C:\msys64` with the UCRT64 packages from `docs/building
 .\scripts\fork\build.ps1 -Reconfigure
 ```
 
-Output: `build\sunshine.exe` and `build\assets\` (web UI, shaders, images).
+Output: `build\PythiaHost.exe`, `build\tools\PythiaHostService.exe` and `build\assets\` (web console, shaders, images).
 
 Toolchain known to work (2026-10): GCC 16.2, CMake 4.4, mingw-w64 15.
 
-## Deploy into the installed Apollo
+## Deploy into the installed Pythia Host
 
 ```powershell
-.\scripts\fork\deploy.ps1     # UAC prompt; stops ApolloService, swaps exe + assets, restarts
-.\scripts\fork\rollback.ps1   # restore the original install
+.\scripts\fork\deploy.ps1     # UAC prompt; stops the service, swaps the programs and assets, restarts
 ```
 
 - The first deploy snapshots the original install (minus `config\`) to
-  `%ProgramData%\ApolloFork\backup-original`. Rollback restores from there.
-- `config\` (sunshine.conf, apps.json, sunshine_state.json, credentials) is never touched.
-- Deploy log: `%ProgramData%\ApolloFork\deploy.log`.
+  `%ProgramData%\Pythia Host\backup-original`.
+- `config\` (settings, app list, state with the paired devices, credentials) is never touched.
+- Deploy log: `%ProgramData%\Pythia Host\deploy.log`.
 
 ### Close the Steam game when the session ends
 

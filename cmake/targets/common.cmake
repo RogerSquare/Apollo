@@ -2,6 +2,8 @@
 # this file will also load platform specific macros
 
 add_executable(sunshine ${SUNSHINE_TARGET_FILES})
+# Fork: the target keeps upstream's name, the program it makes does not.
+set_target_properties(sunshine PROPERTIES OUTPUT_NAME "${BRAND_EXE}")
 foreach(dep ${SUNSHINE_TARGET_DEPENDENCIES})
     add_dependencies(sunshine ${dep})  # compile these before sunshine
 endforeach()

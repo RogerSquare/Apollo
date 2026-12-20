@@ -2,7 +2,7 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:shell="clr-namespace:System.Windows.Shell;assembly=PresentationFramework"
-        Title="Apollo" Width="360" SizeToContent="Height"
+        Title="Pythia Host" Width="360" SizeToContent="Height"
         WindowStyle="None" ResizeMode="NoResize" ShowInTaskbar="False" Topmost="True"
         Background="Transparent" FontFamily="Segoe UI Variable Text, Segoe UI"
         Foreground="{DynamicResource TextFillColorPrimaryBrush}">
@@ -165,8 +165,8 @@
                     <TextBlock x:Name="FooterText" FontSize="12" VerticalAlignment="Center"
                                Foreground="{DynamicResource TextFillColorTertiaryBrush}"/>
                     <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
-                        <Button Style="{StaticResource IconButton}" Content="&#xE8A7;" ToolTip="Open Apollo settings"
-                                AutomationProperties.Name="Open Apollo settings" Click="WebUi_Click"/>
+                        <Button Style="{StaticResource IconButton}" Content="&#xE8A7;" ToolTip="Open the web console"
+                                AutomationProperties.Name="Open the web console" Click="WebUi_Click"/>
                     </StackPanel>
                 </Grid>
             </StackPanel>

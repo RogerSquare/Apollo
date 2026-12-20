@@ -23,6 +23,8 @@ target_compile_options(audio-info PRIVATE ${SUNSHINE_COMPILE_OPTIONS})
 
 add_executable(sunshinesvc sunshinesvc.cpp)
 set_target_properties(sunshinesvc PROPERTIES CXX_STANDARD 23)
+# Fork: the target keeps upstream's name, the program it makes does not.
+set_target_properties(sunshinesvc PROPERTIES OUTPUT_NAME "${BRAND_SERVICE_EXE}")
 target_link_libraries(sunshinesvc
         ${CMAKE_THREAD_LIBS_INIT}
         wtsapi32

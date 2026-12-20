@@ -37,8 +37,16 @@ public sealed record ApolloStatus(bool Reachable, StreamInfo? Stream, AppInfo? A
 public sealed class ApolloApi : IDisposable
 {
     public const string WebUi = "https://localhost:47990";
-    static readonly string TokenPath = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "ApolloFork", "api.token");
+    /// <summary>Where the host leaves its token. A host from before the rename leaves it in its old folder.</summary>
+    static string TokenPath
+    {
+        get
+        {
+            var common = Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData);
+            var fresh = Path.Combine(common, Brand.DataFolder, "api.token");
+            return File.Exists(fresh) ? fresh : Path.Combine(common, Brand.LegacyTokenFolder, "api.token");
+        }
+    }
 
     readonly HttpClient _http;
     string? _token;
@@ -192,8 +200,11 @@ public sealed class ApolloApi : IDisposable
             _token ??= ReadToken();
             if (_token == null) return null;
             using var req = new HttpRequestMessage(method, path);
+            // Under both names: a host from before the rename knows only the old ones.
+            req.Headers.Add("X-Pythia-Token", _token);
             req.Headers.Add("X-Apollo-Token", _token);
-            // While we poll, Apollo mutes its own informational toasts (our flyout replaces them).
+            // While we poll, the host mutes its own informational toasts (our flyout replaces them).
+            req.Headers.Add("X-Pythia-Companion", "tray");
             req.Headers.Add("X-Apollo-Companion", "tray");
             if (json != null) req.Content = new StringContent(json, Encoding.UTF8, "application/json");
             using var resp = await _http.SendAsync(req);

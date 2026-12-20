@@ -93,7 +93,7 @@
       <section class="fl-card d-flex flex-column gap-2" aria-labelledby="pc-h">
         <h2 id="pc-h" class="h3 m-0">{{ $t('fork.this_pc') }}</h2>
         <div class="home-kv"><span>{{ $t('fork.host_name') }}</span><span>{{ session?.host_name || '—' }}</span></div>
-        <div class="home-kv" v-if="version"><span>{{ $t('fork.version') }}</span><span>{{ version.version }} · RogerSquare fork</span></div>
+        <div class="home-kv" v-if="version"><span>{{ $t('fork.version') }}</span><span>{{ version.version }}</span></div>
         <div class="home-kv"><span>{{ $t('fork.vdisplay') }}</span><span>{{ vdisplayText }}</span></div>
         <div class="home-kv"><span>{{ $t('fork.updates') }}</span><span>{{ updateText }}</span></div>
         <div class="alert alert-info m-0 mt-2" v-if="installedVersionNotStable">{{ $t('index.installed_version_not_stable') }}</div>
@@ -145,7 +145,7 @@
   import Navbar from './Navbar.vue'
   import ClientCard from './ClientCard.vue'
   import ResourceCard from './ResourceCard.vue'
-  import ApolloVersion from './apollo_version'
+  import ApolloVersion from './host_version'
   import { getSession, getClients, setPolicy, pair, endStream, describeStream } from './fork_api'
 
   let app = createApp({
@@ -180,9 +180,14 @@
         this.notifyPreReleases = config.notify_pre_releases;
         this.vdisplayStatus = config.vdisplayStatus;
         this.version = new ApolloVersion(null, config.version);
-        this.githubVersion = new ApolloVersion(await fetch("https://api.github.com/repos/ClassicOldSong/Apollo/releases/latest").then((r) => r.json()), null);
+        // Pythia Host's own releases. Until there are any, GitHub answers "Not Found" and no update is offered.
+        const releases = "https://api.github.com/repos/RogerSquare/Apollo/releases";
+        const latest = await fetch(releases + "/latest").then((r) => r.ok ? r.json() : null);
+        this.githubVersion = latest && latest.tag_name ? new ApolloVersion(latest, null) : null;
         if (this.githubVersion) {
-          this.preReleaseVersion = new ApolloVersion((await fetch("https://api.github.com/repos/ClassicOldSong/Apollo/releases").then((r) => r.json())).find(release => release.prerelease), null);
+          const list = await fetch(releases).then((r) => r.ok ? r.json() : []);
+          const preRelease = list.find(release => release.prerelease);
+          this.preReleaseVersion = preRelease ? new ApolloVersion(preRelease, null) : null;
         }
       } catch (e) {
         console.error(e);

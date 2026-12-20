@@ -3,6 +3,7 @@
  * @brief Definitions for nvidia driver settings.
  */
 // this include
+#include "branding.h"
 #include "driver_settings.h"
 
 // local includes
@@ -10,8 +11,9 @@
 
 namespace {
 
-  const auto sunshine_application_profile_name = L"SunshineStream";
-  const auto sunshine_application_path = L"sunshine.exe";
+  // Fork: the profile is for the program by its file name, so it follows the program's name.
+  const auto sunshine_application_profile_name = BRAND_TOKEN_W L"Stream";
+  const auto sunshine_application_path = BRAND_EXE_FILE_W;
 
   void nvapi_error_message(NvAPI_Status status) {
     NvAPI_ShortString message = {};

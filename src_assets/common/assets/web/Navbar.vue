@@ -1,11 +1,11 @@
 <template>
   <nav class="fl-nav" :aria-label="$t('fork.nav_label')">
-    <a class="fl-brand" href="./" title="Apollo">
+    <a class="fl-brand" href="./" title="Pythia Host">
       <span class="fl-brand-mark" aria-hidden="true">
         <svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="10" cy="10" r="3.2"/><path d="M10 1.8v2.6M10 15.6v2.6M1.8 10h2.6M15.6 10h2.6M4.2 4.2l1.8 1.8M14 14l1.8 1.8M4.2 15.8 6 14M14 6l1.8-1.8"/></svg>
       </span>
       <span class="fl-brand-text">
-        <span class="fl-brand-title d-block">Apollo</span>
+        <span class="fl-brand-title d-block">Pythia Host</span>
         <span class="fl-brand-sub d-block">{{ hostName || $t('fork.this_pc') }}</span>
       </span>
     </a>

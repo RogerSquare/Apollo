@@ -30,24 +30,32 @@ install(DIRECTORY "${SUNSHINE_SOURCE_ASSETS_DIR}/windows/drivers/sudovda"
         DESTINATION "drivers"
         COMPONENT sudovda)
 
+# Fork: the scripts are copied into the build with the product's names filled in
+# (cmake/prep/branding.cmake) and installed from there.
+brand_configure_scripts("${SUNSHINE_SOURCE_ASSETS_DIR}/windows/misc/service" BRANDED_SERVICE_SCRIPTS)
+brand_configure_scripts("${SUNSHINE_SOURCE_ASSETS_DIR}/windows/misc/migration" BRANDED_MIGRATION_SCRIPTS)
+brand_configure_scripts("${SUNSHINE_SOURCE_ASSETS_DIR}/windows/misc/path" BRANDED_PATH_SCRIPTS)
+brand_configure_scripts("${SUNSHINE_SOURCE_ASSETS_DIR}/windows/misc/autostart" BRANDED_AUTOSTART_SCRIPTS)
+brand_configure_scripts("${SUNSHINE_SOURCE_ASSETS_DIR}/windows/misc/firewall" BRANDED_FIREWALL_SCRIPTS)
+
 # Mandatory scripts
-install(DIRECTORY "${SUNSHINE_SOURCE_ASSETS_DIR}/windows/misc/service/"
+install(DIRECTORY "${BRANDED_SERVICE_SCRIPTS}"
         DESTINATION "scripts"
         COMPONENT assets)
-install(DIRECTORY "${SUNSHINE_SOURCE_ASSETS_DIR}/windows/misc/migration/"
+install(DIRECTORY "${BRANDED_MIGRATION_SCRIPTS}"
         DESTINATION "scripts"
         COMPONENT assets)
-install(DIRECTORY "${SUNSHINE_SOURCE_ASSETS_DIR}/windows/misc/path/"
+install(DIRECTORY "${BRANDED_PATH_SCRIPTS}"
         DESTINATION "scripts"
         COMPONENT assets)
 
 # Configurable options for the service
-install(DIRECTORY "${SUNSHINE_SOURCE_ASSETS_DIR}/windows/misc/autostart/"
+install(DIRECTORY "${BRANDED_AUTOSTART_SCRIPTS}"
         DESTINATION "scripts"
         COMPONENT autostart)
 
 # scripts
-install(DIRECTORY "${SUNSHINE_SOURCE_ASSETS_DIR}/windows/misc/firewall/"
+install(DIRECTORY "${BRANDED_FIREWALL_SCRIPTS}"
         DESTINATION "scripts"
         COMPONENT firewall)
 install(DIRECTORY "${SUNSHINE_SOURCE_ASSETS_DIR}/windows/misc/gamepad/"
@@ -69,24 +77,28 @@ cmake_path(CONVERT "${SUNSHINE_SOURCE_ASSETS_DIR}/windows/assets/shaders"
 cmake_path(CONVERT "${CMAKE_BINARY_DIR}/assets/shaders" TO_NATIVE_PATH_LIST shaders_in_build_dest_native)
 execute_process(COMMAND cmd.exe /c mklink /J "${shaders_in_build_dest_native}" "${shaders_in_build_src_native}")
 
-set(CPACK_PACKAGE_ICON "${CMAKE_SOURCE_DIR}\\\\apollo.ico")
+set(CPACK_PACKAGE_ICON "${CMAKE_SOURCE_DIR}\\\\pythia-host.ico")
 
 # The name of the directory that will be created in C:/Program files/
-set(CPACK_PACKAGE_INSTALL_DIRECTORY "${CPACK_PACKAGE_NAME}")
+set(CPACK_PACKAGE_INSTALL_DIRECTORY "${BRAND_NAME}")
+# Fork: said outright, so that none of them is worked out from another name.
+set(CPACK_PACKAGE_INSTALL_REGISTRY_KEY "${BRAND_TOKEN}")
+set(CPACK_NSIS_DISPLAY_NAME "${BRAND_NAME}")
+set(CPACK_NSIS_PACKAGE_NAME "${BRAND_NAME}")
 
 # Setting components groups and dependencies
 set(CPACK_COMPONENT_GROUP_CORE_EXPANDED true)
 
 # sunshine binary
-set(CPACK_COMPONENT_APPLICATION_DISPLAY_NAME "${CMAKE_PROJECT_NAME}")
-set(CPACK_COMPONENT_APPLICATION_DESCRIPTION "${CMAKE_PROJECT_NAME} main application and required components.")
+set(CPACK_COMPONENT_APPLICATION_DISPLAY_NAME "${BRAND_NAME}")
+set(CPACK_COMPONENT_APPLICATION_DESCRIPTION "${BRAND_NAME} main application and required components.")
 set(CPACK_COMPONENT_APPLICATION_GROUP "Core")
 set(CPACK_COMPONENT_APPLICATION_REQUIRED true)
 set(CPACK_COMPONENT_APPLICATION_DEPENDS assets)
 
 # service auto-start script
 set(CPACK_COMPONENT_AUTOSTART_DISPLAY_NAME "Launch on Startup")
-set(CPACK_COMPONENT_AUTOSTART_DESCRIPTION "If enabled, launches Apollo automatically on system startup.")
+set(CPACK_COMPONENT_AUTOSTART_DESCRIPTION "If enabled, launches ${BRAND_NAME} automatically on system startup.")
 set(CPACK_COMPONENT_AUTOSTART_GROUP "Core")
 
 # assets

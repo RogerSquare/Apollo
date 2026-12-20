@@ -1,6 +1,6 @@
 # Close the Steam game that is running right now.
-# Used as an undo command on Apollo's Steam app: Apollo only launches Big Picture, so a game
-# started from it is Steam's child, not Apollo's, and survives the session ending.
+# Used as an undo command on the host's Steam app: the host only launches Big Picture, so a game
+# started from it is Steam's child, not the host's, and survives the session ending.
 # Asks Steam for the running app id, finds its install folder, then closes every process
 # running from that folder: politely first, force after -GraceSeconds.
 param(
@@ -11,7 +11,7 @@ param(
 $ErrorActionPreference = 'Stop'
 
 function Log($msg) {
-    $dir = Join-Path $env:LOCALAPPDATA 'ApolloTray'
+    $dir = Join-Path $env:LOCALAPPDATA 'Pythia Host'
     New-Item -ItemType Directory -Force $dir | Out-Null
     Add-Content (Join-Path $dir 'close-steam-game.log') ("[{0:yyyy-MM-dd HH:mm:ss}] {1}" -f (Get-Date), $msg)
 }

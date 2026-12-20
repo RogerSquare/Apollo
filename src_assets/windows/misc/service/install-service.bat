@@ -1,12 +1,13 @@
 @echo off
 setlocal enabledelayedexpansion
 
-rem Get sunshine root directory
+rem The names below are filled in from cmake/prep/branding.cmake when this is copied into the build.
+rem Get the install directory
 for %%I in ("%~dp0\..") do set "ROOT_DIR=%%~fI"
 
-set SERVICE_NAME=ApolloService
-set "SERVICE_BIN=%ROOT_DIR%\tools\sunshinesvc.exe"
-set "SERVICE_CONFIG_DIR=%LOCALAPPDATA%\SudoMaker\Apollo"
+set SERVICE_NAME=@BRAND_SERVICE_NAME@
+set "SERVICE_BIN=%ROOT_DIR%\tools\@BRAND_SERVICE_EXE@.exe"
+set "SERVICE_CONFIG_DIR=%LOCALAPPDATA%\@BRAND_DATA_DIR@"
 set "SERVICE_CONFIG_FILE=%SERVICE_CONFIG_DIR%\service_start_type.txt"
 
 rem Set service to demand start. It will be changed to auto later if the user selected that option.
@@ -16,7 +17,7 @@ rem Remove the legacy SunshineSvc service
 net stop sunshinesvc
 sc delete sunshinesvc
 
-rem Check if ApolloService already exists
+rem Check if the service already exists
 sc qc %SERVICE_NAME% > nul 2>&1
 if %ERRORLEVEL%==0 (
     rem Stop the existing service if running
@@ -58,10 +59,10 @@ if exist "%SERVICE_CONFIG_FILE%" (
 echo Setting service start type set to: [!SERVICE_START_TYPE!]
 
 rem Run the sc command to create/reconfigure the service
-sc %SC_CMD% %SERVICE_NAME% binPath= "%SERVICE_BIN%" start= %SERVICE_START_TYPE% DisplayName= "Apollo Service"
+sc %SC_CMD% %SERVICE_NAME% binPath= "%SERVICE_BIN%" start= %SERVICE_START_TYPE% DisplayName= "@BRAND_NAME@"
 
 rem Set the description of the service
-sc description %SERVICE_NAME% "Apollo is a self-hosted game stream host for Moonlight."
+sc description %SERVICE_NAME% "@BRAND_NAME@ sends this PC's games to Pythia on Apple Vision Pro and to Moonlight clients."
 
 rem Start the new service
 net start %SERVICE_NAME%

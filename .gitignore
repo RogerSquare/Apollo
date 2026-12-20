@@ -56,3 +56,6 @@ package-lock.json
 # Python
 *.pyc
 venv/
+
+# The renamed product is built here while build/ still holds the last Apollo-named build.
+build-pythia/

@@ -8,12 +8,14 @@
     <UseWindowsForms>true</UseWindowsForms>
     <ImplicitUsings>disable</ImplicitUsings>
     <Nullable>enable</Nullable>
-    <AssemblyName>ApolloTray</AssemblyName>
+    <!-- The program people see. The namespace keeps the name the tray began under. -->
+    <AssemblyName>PythiaHostTray</AssemblyName>
     <RootNamespace>ApolloTray</RootNamespace>
     <Version>0.1.0</Version>
-    <Product>Apollo</Product>
-    <AssemblyTitle>Apollo</AssemblyTitle>
+    <Product>Pythia Host</Product>
+    <AssemblyTitle>Pythia Host</AssemblyTitle>
     <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>..\..\pythia-host.ico</ApplicationIcon>
     <!-- WPF Fluent ThemeMode is still flagged experimental -->
     <NoWarn>$(NoWarn);WPF0001</NoWarn>
   </PropertyGroup>

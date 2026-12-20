@@ -468,6 +468,12 @@ namespace proc {
     _env["SUNSHINE_CLIENT_AUDIO_SURROUND_PARAMS"] = launch_session->surround_params;
     _env["APOLLO_CLIENT_AUDIO_SURROUND_PARAMS"] = launch_session->surround_params;
 
+    // Fork: the same again under the product's own name. The SUNSHINE_ and APOLLO_ ones stay,
+    // because commands written for Sunshine and Apollo read them.
+    for (const char *name : {"APP_ID", "APP_NAME", "APP_UUID", "APP_STATUS", "CLIENT_UUID", "CLIENT_NAME", "CLIENT_WIDTH", "CLIENT_HEIGHT", "CLIENT_RENDER_WIDTH", "CLIENT_RENDER_HEIGHT", "CLIENT_SCALE_FACTOR", "CLIENT_FPS", "CLIENT_HDR", "CLIENT_GCMAP", "CLIENT_HOST_AUDIO", "CLIENT_ENABLE_SOPS", "CLIENT_AUDIO_CONFIGURATION", "CLIENT_AUDIO_SURROUND_PARAMS"}) {
+      _env["PYTHIA_"s + name] = _env["APOLLO_"s + name].to_string();
+    }
+
     if (!_app.output.empty() && _app.output != "null"sv) {
 #ifdef _WIN32
       // fopen() interprets the filename as an ANSI string on Windows, so we must convert it
@@ -520,6 +526,7 @@ namespace proc {
     }
 
     _env["APOLLO_APP_STATUS"] = "RUNNING";
+    _env["PYTHIA_APP_STATUS"] = "RUNNING";
 
     for (auto &cmd : _app.detached) {
       boost::filesystem::path working_dir = _app.working_dir.empty() ?
@@ -994,6 +1001,7 @@ namespace proc {
       auto exec_thread = std::thread([cmd_list = _app.state_cmds, app_working_dir = _app.working_dir, _env = _env]() mutable {
 
         _env["APOLLO_APP_STATUS"] = "RESUMING";
+        _env["PYTHIA_APP_STATUS"] = "RESUMING";
 
         std::error_code ec;
         auto _state_resume_it = std::begin(cmd_list);
@@ -1059,6 +1067,7 @@ namespace proc {
     if (!_app.state_cmds.empty()) {
       auto exec_thread = std::thread([cmd_list = _app.state_cmds, app_working_dir = _app.working_dir, _env = _env]() mutable {
         _env["APOLLO_APP_STATUS"] = "PAUSING";
+        _env["PYTHIA_APP_STATUS"] = "PAUSING";
 
         std::error_code ec;
         auto _state_pause_it = std::begin(cmd_list);
@@ -1115,6 +1124,7 @@ namespace proc {
     _process_group = boost::process::v1::group();
 
     _env["APOLLO_APP_STATUS"] = "TERMINATING";
+    _env["PYTHIA_APP_STATUS"] = "TERMINATING";
 
     for (; _app_prep_it != _app_prep_begin; --_app_prep_it) {
       auto &cmd = *(_app_prep_it - 1);

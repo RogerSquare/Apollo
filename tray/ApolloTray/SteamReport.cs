@@ -42,7 +42,7 @@ static class SteamReport
             {
                 using var api = new ApolloApi();
                 var plan = await new SteamCatalog().PlanAsync(api, enabled: true);
-                report["plan"] = plan == null ? "Apollo not reachable" : new JsonObject
+                report["plan"] = plan == null ? "Host not reachable" : new JsonObject
                 {
                     ["summary"] = plan.Summary,
                     ["add"] = new JsonArray(plan.Add.Select(a => (JsonNode)a.DeepClone()).ToArray()),

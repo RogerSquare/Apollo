@@ -13,7 +13,7 @@ namespace ApolloTray;
 sealed class GameMediaPause
 {
     const string SteamKey = @"Software\Valve\Steam";
-    const string SettingsKey = @"Software\ApolloTray";
+    const string SettingsKey = Brand.SettingsKey;
 
     // -1 until the first check, so a game already running when the tray starts doesn't count.
     int _lastApp = -1;
