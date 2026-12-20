@@ -48,6 +48,26 @@ static class Native
         ? new SolidColorBrush(Color.FromArgb(0x33, 0x00, 0x00, 0x00))
         : new SolidColorBrush(Color.FromArgb(0x0D, 0x00, 0x00, 0x00));
 
+    const int DWMWA_BORDER_COLOR = 34;
+    const int DWMWA_CAPTION_COLOR = 35;
+    const int DWMWA_TEXT_COLOR = 36;
+
+    /// <summary>
+    /// The title bar in the product's own colours (Windows 11; Windows 10 keeps its own and
+    /// only goes dark).
+    /// </summary>
+    public static void BrandTitleBar(Window w, Color back, Color text, Color border)
+    {
+        var hwnd = new WindowInteropHelper(w).Handle;
+        if (hwnd == IntPtr.Zero) return;
+        static int Ref(Color c) => c.R | (c.G << 8) | (c.B << 16);
+        int dark = 1, caption = Ref(back), ink = Ref(text), edge = Ref(border);
+        DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, ref dark, sizeof(int));
+        DwmSetWindowAttribute(hwnd, DWMWA_CAPTION_COLOR, ref caption, sizeof(int));
+        DwmSetWindowAttribute(hwnd, DWMWA_TEXT_COLOR, ref ink, sizeof(int));
+        DwmSetWindowAttribute(hwnd, DWMWA_BORDER_COLOR, ref edge, sizeof(int));
+    }
+
     /// <summary>Acrylic (transient) backdrop + rounded corners, like Windows 11 flyouts.</summary>
     public static void ApplyAcrylic(Window w)
     {

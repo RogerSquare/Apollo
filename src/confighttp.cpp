@@ -42,6 +42,7 @@
 #include "system_tray.h"
 #include "utility.h"
 #include "uuid.h"
+#include "video.h"
 
 #ifdef _WIN32
   #include "platform/windows/utils.h"
@@ -1286,6 +1287,61 @@ namespace confighttp {
   }
 
   /**
+   * @brief What the tray's first-run window shows about this PC (fork). Reads only.
+   *
+   * `encoder` is what the last probe chose: `hardware` is false for the software encoder and
+   * when nothing worked. `pairing` is a device that has asked to pair and waits for its PIN
+   * (`seconds` since it asked; a device that gave up is never heard from again). `devices` are
+   * the paired ones, with whether each may start games.
+   *
+   * @api_examples{/api/host| GET| null}
+   */
+  void getHost(resp_https_t response, req_https_t request) {
+    if (!authenticate(response, request)) {
+      return;
+    }
+
+    print_req(request);
+
+    nlohmann::json output_tree;
+    output_tree["status"] = true;
+    output_tree["name"] = config::nvhttp.sunshine_name;
+    output_tree["version"] = PROJECT_VERSION;
+    output_tree["address"] = platf::get_local_ip_for_gateway();
+
+    const auto encoder = video::active_encoder_name();
+    output_tree["encoder"] = {
+      {"name", std::string {encoder}},
+      {"hardware", !encoder.empty() && encoder != "software"sv},
+      {"hevc", video::active_hevc_mode >= 2},
+      {"av1", video::active_av1_mode >= 2},
+      {"hdr", video::active_hevc_mode >= 3 || video::active_av1_mode >= 3},
+    };
+#ifdef _WIN32
+    output_tree["virtual_display"] = proc::vDisplayDriverStatus == VDISPLAY::DRIVER_STATUS::OK;
+#endif
+
+    const auto waiting = nvhttp::pairing_waiting();
+    output_tree["pairing"] = {
+      {"waiting", waiting.count},
+      {"name", waiting.name},
+      {"seconds", waiting.seconds},
+    };
+
+    nlohmann::json devices = nlohmann::json::array();
+    for (auto &client : nvhttp::get_all_clients()) {
+      const auto perm = static_cast<crypto::PERM>(client.value("perm", 0u));
+      devices.push_back({
+        {"uuid", client.value("uuid", "")},
+        {"name", client.value("name", "")},
+        {"can_play", !!(perm & crypto::PERM::launch) && !!(perm & crypto::PERM::list)},
+      });
+    }
+    output_tree["devices"] = std::move(devices);
+    send_response(response, output_tree);
+  }
+
+  /**
    * @brief Live session status (fork).
    *
    * `sessions` lists connected clients; `app` is the running app and its host policy state
@@ -1811,9 +1867,13 @@ namespace confighttp {
    * @code{.json}
    * {
    *   "pin": "<pin>",
-   *   "name": "Friendly Client Name"
+   *   "name": "Friendly Client Name",
+   *   "rights": "play"
    * }
    * @endcode
+   *
+   * `name` may be empty: the device keeps the name it gave for itself. `rights` is the fork's
+   * and may be left out.
    *
    * @api_examples{/api/pin| POST| {"pin":"1234","name":"My PC"}}
    */
@@ -1831,7 +1891,16 @@ namespace confighttp {
       nlohmann::json output_tree;
       std::string pin = input_tree.value("pin", "");
       std::string name = input_tree.value("name", "");
-      output_tree["status"] = nvhttp::pin(pin, name);
+      // Fork: "rights": "play" gives the device what it needs to list, start and control
+      // games. Without it, every device after the first can only look.
+      std::optional<crypto::PERM> perm;
+      if (auto rights = input_tree.value("rights", ""); rights == "play") {
+        perm = nvhttp::PERM_PLAY;
+      } else if (!rights.empty()) {
+        bad_request(response, request, "rights must be: play");
+        return;
+      }
+      output_tree["status"] = nvhttp::pin(pin, name, perm);
       send_response(response, output_tree);
     } catch (std::exception &e) {
       BOOST_LOG(warning) << "SavePin: "sv << e.what();
@@ -2095,6 +2164,7 @@ namespace confighttp {
     server.resource["^/api/clients/host-policy$"]["POST"] = updateClientHostPolicy;
     server.resource["^/api/host-policy$"]["GET"] = getHostPolicy;
     server.resource["^/api/host-policy$"]["POST"] = saveHostPolicy;
+    server.resource["^/api/host$"]["GET"] = getHost;
     server.resource["^/api/session$"]["GET"] = getSession;
     server.resource["^/api/session/host-policy$"]["POST"] = updateSessionHostPolicy;
     server.resource["^/api/session/game-state$"]["POST"] = updateSessionGameState;

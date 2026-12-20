@@ -30,6 +30,26 @@ public sealed record ApolloStatus(bool Reachable, StreamInfo? Stream, AppInfo? A
     public int TouchScale => App?.TouchScale ?? GlobalTouchScale;
 }
 
+/// <summary>A paired device, and whether it may list and start games.</summary>
+public sealed record HostDevice(string Uuid, string Name, bool CanPlay);
+
+/// <summary>
+/// What the host says about the PC it runs on (its /api/host), for the setup window.
+/// </summary>
+/// <param name="Name">The name devices see for this PC.</param>
+/// <param name="Address">This PC's address on the home network, for a device that cannot find it by name.</param>
+/// <param name="Encoder">The video encoder in use: nvenc, quicksync, amdvce, software, or empty when none works.</param>
+/// <param name="PairingSeconds">How long ago the device that waits for its PIN asked.</param>
+public sealed record HostInfo(string Name, string Version, string Address, string Encoder, bool Hardware, bool Hevc, bool Av1, bool Hdr,
+    bool VirtualDisplay, int PairingWaiting, string PairingName, int PairingSeconds, IReadOnlyList<HostDevice> Devices);
+
+/// <param name="Reachable">The host answered at all.</param>
+/// <param name="Info">Null when it did not, or when it is a host from before it could say these things.</param>
+public sealed record HostAnswer(bool Reachable, HostInfo? Info)
+{
+    public static readonly HostAnswer Offline = new(false, null);
+}
+
 /// <summary>
 /// Talks to the Apollo fork's config API on loopback, authenticated with the per-start token Apollo
 /// writes to %ProgramData%\ApolloFork\api.token (no web UI password needed).
@@ -117,8 +137,40 @@ public sealed class ApolloApi : IDisposable
         return PostOkAsync(live ? "api/session/host-policy" : "api/host-policy", body);
     }
 
-    /// <summary>Complete a pairing the client started (it shows the PIN).</summary>
-    public Task<bool> PairAsync(string pin, string name) => PostOkAsync("api/pin", new { pin, name });
+    /// <summary>
+    /// Complete a pairing the client started (it shows the PIN). An empty name keeps the one the
+    /// device gave for itself. The device gets the rights to list, start and control games:
+    /// someone at this PC is typing its PIN. (A host from before that option gives its usual rights.)
+    /// </summary>
+    public Task<bool> PairAsync(string pin, string name) => PostOkAsync("api/pin", new { pin, name, rights = "play" });
+
+    /// <summary>What the host says about this PC, its encoder, and its paired and waiting devices.</summary>
+    public async Task<HostAnswer> GetHostAsync()
+    {
+        try
+        {
+            using var doc = await SendAsync(HttpMethod.Get, "api/host", null);
+            if (doc == null) return HostAnswer.Offline;
+            var root = doc.RootElement;
+            if (!root.TryGetProperty("status", out var ok) || ok.ValueKind != JsonValueKind.True) return new HostAnswer(true, null);
+            var enc = root.GetProperty("encoder");
+            var pairing = root.GetProperty("pairing");
+            var devices = root.GetProperty("devices").EnumerateArray()
+                .Select(d => new HostDevice(d.GetProperty("uuid").GetString() ?? "", d.GetProperty("name").GetString() ?? "", d.GetProperty("can_play").GetBoolean()))
+                .ToList();
+            return new HostAnswer(true, new HostInfo(
+                root.GetProperty("name").GetString() ?? "", root.GetProperty("version").GetString() ?? "", root.GetProperty("address").GetString() ?? "",
+                enc.GetProperty("name").GetString() ?? "", enc.GetProperty("hardware").GetBoolean(), enc.GetProperty("hevc").GetBoolean(),
+                enc.GetProperty("av1").GetBoolean(), enc.GetProperty("hdr").GetBoolean(),
+                root.TryGetProperty("virtual_display", out var vd) && vd.ValueKind == JsonValueKind.True,
+                pairing.GetProperty("waiting").GetInt32(), pairing.GetProperty("name").GetString() ?? "", pairing.GetProperty("seconds").GetInt32(),
+                devices));
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or JsonException or InvalidOperationException or KeyNotFoundException)
+        {
+            return HostAnswer.Offline;
+        }
+    }
 
     /// <summary>Tell Apollo whether the game behind the running app is up: starting, running or ended.</summary>
     public Task<bool> SetGameStateAsync(string state) => PostOkAsync("api/session/game-state", new { state });

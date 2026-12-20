@@ -152,6 +152,34 @@ namespace nvhttp {
 
   // uniqueID, session
   std::unordered_map<std::string, pair_session_t> map_id_sess;
+
+  // Fork: the devices held open for a PIN, oldest first. Kept apart from map_id_sess and under
+  // a lock of its own, because the tray asks about them from the web console's thread while
+  // pairings come and go on this one's. A device that gives up while its PIN is on screen is
+  // never heard from again, so entries are dropped by age when the next one arrives.
+  struct waiting_pin_t {
+    std::string id;
+    std::string name;
+    std::chrono::steady_clock::time_point since;
+  };
+  static std::mutex waiting_pin_mutex;
+  static std::vector<waiting_pin_t> waiting_pin;
+
+  static void waiting_pin_remove(const std::string &id) {
+    std::lock_guard lg {waiting_pin_mutex};
+    std::erase_if(waiting_pin, [&](const waiting_pin_t &w) {
+      return w.id == id;
+    });
+  }
+
+  static void waiting_pin_add(const std::string &id, const std::string &name) {
+    std::lock_guard lg {waiting_pin_mutex};
+    const auto now = std::chrono::steady_clock::now();
+    std::erase_if(waiting_pin, [&](const waiting_pin_t &w) {
+      return w.id == id || now - w.since > std::chrono::minutes(10);
+    });
+    waiting_pin.push_back({id, name, now});
+  }
   client_t client_root;
   std::atomic<uint32_t> session_id_counter;
 
@@ -499,6 +527,7 @@ namespace nvhttp {
   }
 
   void remove_session(const pair_session_t &sess) {
+    waiting_pin_remove(sess.client.uniqueID);
     map_id_sess.erase(sess.client.uniqueID);
   }
 
@@ -656,6 +685,9 @@ namespace nvhttp {
       // If the device is the first one paired with the server, assign full permission.
       if (client_root.named_devices.empty()) {
         named_cert_p->perm = PERM::_all;
+      } else if (sess.granted_perm) {
+        // Fork: paired from the tray by someone at this PC, who gave it the rights to play.
+        named_cert_p->perm = *sess.granted_perm;
       } else {
         named_cert_p->perm = PERM::_default;
       }
@@ -664,6 +696,7 @@ namespace nvhttp {
       named_cert_p->allow_client_commands = true;
       named_cert_p->always_use_virtual_display = false;
 
+      waiting_pin_remove(client.uniqueID);
       auto it = map_id_sess.find(client.uniqueID);
       map_id_sess.erase(it);
 
@@ -775,7 +808,11 @@ namespace nvhttp {
         sess.client.cert = util::from_hex_vec(get_arg(args, "clientcert"), true);
 
         BOOST_LOG(debug) << sess.client.cert;
-        auto ptr = map_id_sess.emplace(sess.client.uniqueID, std::move(sess)).first;
+        // Fork: a new attempt replaces one left behind. Moonlight clients all send the same
+        // uniqueid, and upstream's emplace kept the session of a device that had given up, with
+        // that device's certificate, so the next device to try could not pair until a restart.
+        const auto session_id = sess.client.uniqueID;
+        auto ptr = map_id_sess.insert_or_assign(session_id, std::move(sess)).first;
 
         ptr->second.async_insert_pin.salt = std::move(get_arg(args, "salt"));
 
@@ -822,6 +859,7 @@ namespace nvhttp {
           system_tray::update_tray_require_pin();
 #endif
           ptr->second.async_insert_pin.response = std::move(response);
+          waiting_pin_add(ptr->second.client.uniqueID, ptr->second.client.name);
 
           fg.disable();
           return;
@@ -856,7 +894,20 @@ namespace nvhttp {
     }
   }
 
-  bool pin(std::string pin, std::string name) {
+  pairing_waiting_t pairing_waiting() {
+    std::lock_guard lg {waiting_pin_mutex};
+    pairing_waiting_t waiting;
+    waiting.count = static_cast<int>(waiting_pin.size());
+    if (!waiting_pin.empty()) {
+      waiting.name = waiting_pin.back().name;
+      waiting.seconds = static_cast<int>(std::chrono::duration_cast<std::chrono::seconds>(
+        std::chrono::steady_clock::now() - waiting_pin.back().since
+      ).count());
+    }
+    return waiting;
+  }
+
+  bool pin(std::string pin, std::string name, std::optional<crypto::PERM> perm) {
     pt::ptree tree;
     if (map_id_sess.empty()) {
       return false;
@@ -881,12 +932,26 @@ namespace nvhttp {
       return false;
     }
 
-    auto &sess = std::begin(map_id_sess)->second;
+    // Fork: the PIN being typed is the one on the device that asked last. Upstream takes
+    // whichever session its table happens to list first, which can be one a device left behind.
+    auto sess_it = std::begin(map_id_sess);
+    {
+      std::lock_guard lg {waiting_pin_mutex};
+      if (!waiting_pin.empty()) {
+        if (auto asked_last = map_id_sess.find(waiting_pin.back().id); asked_last != std::end(map_id_sess)) {
+          sess_it = asked_last;
+        }
+      }
+    }
+    auto &sess = sess_it->second;
     getservercert(sess, tree, pin);
 
     if (!name.empty()) {
       sess.client.name = name;
     }
+    sess.granted_perm = perm;
+    // Answered: it no longer waits for a PIN, whether or not the PIN was the right one.
+    waiting_pin_remove(sess.client.uniqueID);
 
     // response to the request for pin
     std::ostringstream data;
@@ -2247,6 +2312,10 @@ namespace nvhttp {
     shutdown_event->view();
 
     map_id_sess.clear();
+    {
+      std::lock_guard lg {waiting_pin_mutex};
+      waiting_pin.clear();
+    }
 
     https_server.stop();
     http_server.stop();
