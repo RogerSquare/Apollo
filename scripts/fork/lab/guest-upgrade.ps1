@@ -48,6 +48,11 @@ function Get-UniqueId([string]$statePath) {
         return ([BitConverter]::ToString((New-Object Security.Cryptography.SHA256Managed).ComputeHash($bytes)) -replace '-', '').Substring(0, 16)
     } catch { return "unreadable: $_" }
 }
+function Get-StateUser([string]$statePath) {
+    # The web console's user name, which lives in the state file beside the paired devices.
+    if (-not (Test-Path $statePath)) { return 'no state file' }
+    try { return [string]([IO.File]::ReadAllText($statePath) | ConvertFrom-Json).username } catch { return "unreadable: $_" }
+}
 function Get-ServiceLine([string]$name) {
     $s = Get-Service $name -ErrorAction SilentlyContinue
     if ($s) { '{0}, {1}' -f $s.Status, $s.StartType } else { 'absent' }
@@ -82,6 +87,12 @@ Start-Sleep -Seconds 5
 $oldExe = Join-Path $OldDir 'sunshine.exe'
 # Narrow its firewall rules to one network, as a careful owner might.
 Get-NetFirewallApplicationFilter -Program $oldExe -ErrorAction SilentlyContinue | Get-NetFirewallRule | Set-NetFirewallRule -RemoteAddress $Scope -ErrorAction SilentlyContinue
+# A fresh Apollo has no state file until someone sets its web console's sign-in or pairs a
+# device, and the state file is the thing that matters most to carry over. Give it one, the way
+# its own first-visit page would: a user name and a throwaway password made here.
+$throwaway = [Guid]::NewGuid().ToString('N')
+& $oldExe --creds labuser $throwaway | Out-Null
+Start-Sleep -Seconds 2
 # A marker in its settings, to see that settings come across and are not rewritten.
 $oldConf = Join-Path $OldDir 'config\sunshine.conf'
 [IO.File]::AppendAllText($oldConf, "sunshine_name = Lab Marker`n")
@@ -90,6 +101,7 @@ $r.before = [ordered]@{
     serverCert      = Get-Hash (Join-Path $OldDir 'config\credentials\cacert.pem')
     serverKey       = Get-Hash (Join-Path $OldDir 'config\credentials\cakey.pem')
     uniqueId        = Get-UniqueId (Join-Path $OldDir 'config\sunshine_state.json')
+    stateUser       = Get-StateUser (Join-Path $OldDir 'config\sunshine_state.json')
     apps            = Get-AppNames (Join-Path $OldDir 'config\apps.json')
     apolloFirewall  = Get-Rules $oldExe
     configFiles     = @(Get-ChildItem (Join-Path $OldDir 'config') -ErrorAction SilentlyContinue | ForEach-Object { $_.Name })
@@ -115,6 +127,8 @@ $r.after = [ordered]@{
     serverCert        = Get-Hash (Join-Path $NewDir 'config\credentials\cacert.pem')
     serverKey         = Get-Hash (Join-Path $NewDir 'config\credentials\cakey.pem')
     uniqueId          = Get-UniqueId (Join-Path $NewDir 'config\pythia-host-state.json')
+    stateUser         = Get-StateUser (Join-Path $NewDir 'config\pythia-host-state.json')
+    oldNamedStateLeft = Test-Path (Join-Path $NewDir 'config\sunshine_state.json')
     apps              = Get-AppNames (Join-Path $NewDir 'config\apps.json')
     appListNamesOldFolder = [bool]($appsText -match 'Program Files\\\\Apollo|Program Files/Apollo')
     markerInSettings  = [bool]((Test-Path $newConf) -and ([IO.File]::ReadAllText($newConf) -match 'Lab Marker'))
@@ -135,6 +149,7 @@ $r.same = [ordered]@{
     serverCert = ($r.before.serverCert -eq $r.after.serverCert -and $r.before.serverCert -ne 'absent')
     serverKey  = ($r.before.serverKey -eq $r.after.serverKey -and $r.before.serverKey -ne 'absent')
     uniqueId   = ($r.before.uniqueId -eq $r.after.uniqueId)
+    stateUser  = ($r.before.stateUser -eq $r.after.stateUser -and $r.after.stateUser -eq 'labuser')
 }
 Note 'writing the report'
 [IO.File]::WriteAllText((Join-Path $Out 'report-upgrade.json'), ($r | ConvertTo-Json -Depth 5), (New-Object Text.UTF8Encoding $false))
