@@ -210,13 +210,24 @@ public sealed class ApolloApi : IDisposable
     /// the marker its entry carries in Apollo's app list. Names and numbers only: the key the
     /// list was fetched with is not part of it.
     /// </summary>
-    public Task<bool> SetLibraryAsync(IEnumerable<OwnedGame> notInstalled, IEnumerable<SteamGame> installed, IEnumerable<long> favorites) => PostOkAsync("api/library", new
+    public Task<bool> SetLibraryAsync(IEnumerable<OwnedGame> notInstalled, IEnumerable<SteamGame> installed, IEnumerable<long> favorites, SteamFacts steam) => PostOkAsync("api/library", new
     {
         games = notInstalled.Select(g => new { appid = g.AppId, name = g.Name, minutes = g.MinutesPlayed, last = g.LastPlayed }).ToArray(),
         played = installed.Where(g => g.LastPlayed > 0).Select(g => new { source = g.Source, last = g.LastPlayed }).ToArray(),
         // The owner's Favorites collection in Steam, by Steam's number for each game.
         favorites = favorites.OrderBy(f => f).ToArray(),
+        setup = SetupFor(steam),
     });
+
+    /// <summary>
+    /// What a streaming device is told about this PC's setup, so it can say what is still to do
+    /// here (no Steam, nobody signed in, no library key) where it would otherwise show nothing.
+    /// Yes-or-no facts and counts: no account, no key. The host hands it on as it is.
+    /// </summary>
+    public static object SetupFor(SteamFacts steam) => new
+    {
+        steam = new { installed = steam.Installed, signed_in = steam.SignedIn, key = steam.HasKey, games = steam.Games, owned = steam.Owned },
+    };
 
     /// <summary>The installs streaming devices have asked for since last asked. Each is handed out once.</summary>
     public async Task<IReadOnlyList<int>> TakeInstallRequestsAsync()
