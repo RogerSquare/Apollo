@@ -415,6 +415,9 @@ public partial class App : Application
             : $"Steam library: not refreshed. {answer.Error}");
     }
 
+    /// <summary>Why the store could not be asked last time, so it is said once and not every few minutes.</summary>
+    static string? _vrStoreError;
+
     /// <summary>
     /// Asks Steam's store which of the owner's games are VR games, for the ones it has not been
     /// asked about yet. By game number only. Only from here, where nothing is being streamed.
@@ -425,8 +428,9 @@ public partial class App : Application
         var here = await Task.Run(() => SteamLibrary.Scan(steam));
         IReadOnlyList<OwnedGame> owned = SteamOwned.HasKey ? SteamOwned.Stored(SteamOwned.AccountId(steam)).Games : Array.Empty<OwnedGame>();
         var (asked, error) = await SteamVr.RefreshAsync(VrCandidates(here, owned));
-        if (error != null) Log.Info($"VR games: Steam's store was not asked. {error}");
-        else if (asked > 0) Log.Info($"VR games: asked Steam's store about {asked} game(s); {SteamVr.Stored().Kinds.Count(g => g.Value != VrKind.No)} of the owner's games are VR games");
+        if (error != null && error != _vrStoreError) Log.Info($"VR games: Steam's store was not asked. {error}");
+        _vrStoreError = error;
+        if (error == null && asked > 0) Log.Info($"VR games: asked Steam's store about {asked} game(s); {SteamVr.Stored().Kinds.Count(g => g.Value != VrKind.No)} of the owner's games are VR games");
     }
 
     /// <summary>
