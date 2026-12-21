@@ -50,6 +50,24 @@ dealt with, and `build.ps1` now does all three:
 
 Do not start a game from Pythia's library during a test: that is the flat streaming path.
 
+## Where a bare hand holds things
+
+A game that has no bindings for bare hands (most of them) is told by SteamVR that each hand is an
+Oculus Touch controller, and draws its gun and its glove where a Touch would put them. The driver
+gives SteamVR the wrist, and a wrist is not where a Touch's tracked point sits: the gun came out a
+quarter turn off, at the wrist, pointing about 40 degrees low. `driver-pythia.patch` adds:
+
+- `hand_pose_like` (1 in our copy's settings): the tracked point is placed as if the hand held a
+  Touch, from SteamVR's own figures for that controller's grip and aim.
+- `hand_pose_pitch`, `_yaw`, `_roll` (degrees) and `hand_pose_x`, `_y`, `_z` (metres): an adjustment
+  on top, about the middle of the fist. Given for the right hand, mirrored for the left, and read
+  again a few times a second, so it can be changed while a game runs.
+- The finger skeleton is moved back by the same amount, so a hand a game draws from it stays on
+  the real hand.
+
+`hands.py` shows and changes these while SteamVR runs (`hands.py set pitch 10`). It needs the
+OpenVR bindings for Python (`pip install --target <folder> openvr`, then `PYTHONPATH=<folder>`).
+
 ## What comes from where
 
 - Apple's endpoint: github.com/apple/StreamingSession (MIT), commit pinned in `build.ps1`. Built

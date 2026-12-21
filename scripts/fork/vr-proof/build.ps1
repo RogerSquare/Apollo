@@ -225,7 +225,9 @@ if ($HandTracking) {
     $text = [IO.File]::ReadAllText($defaults)
     $last = '"running_start": 1'
     if (-not $text.Contains($last)) { throw "default.vrsettings no longer has ${last}: the driver changed, look at it again" }
-    [IO.File]::WriteAllText($defaults, $text.Replace($last, "$last,`r`n    `"prefer_hands`": true"))
+    # hand_pose_like 1: the "controller" sits in the hand the way an Oculus Touch would, which is what SteamVR
+    # tells a game without bindings for bare hands that it is holding.
+    [IO.File]::WriteAllText($defaults, $text.Replace($last, "$last,`r`n    `"prefer_hands`": true,`r`n    `"hand_pose_like`": 1"))
 }
 $notes.Add("driver built: $driver (runtime $($nvidia.Runtime.Version) beside it, hand tracking $(if ($HandTracking) { 'on, hands stay in control' } else { 'as shipped, off' }), refresh rate $(if ($RefreshRate -gt 0) { "held at $RefreshRate Hz" } else { 'guessed' }))")
 
