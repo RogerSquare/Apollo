@@ -25,6 +25,10 @@ powershell -ExecutionPolicy Bypass -File build.ps1 -AcceptNvidiaLicense
 #>
 param(
     [string]$Root = "D:\Pythia-VR",
+    # The headset app the endpoint advertises itself for.
+    [string]$BundleId = "dev.rogersquare.pythia",
+    # The driver ships with hand tracking off. On, for playing without controllers.
+    [bool]$HandTracking = $true,
     [switch]$AcceptNvidiaLicense
 )
 
@@ -35,7 +39,7 @@ $ProgressPreference = "SilentlyContinue"
 # Pinned: what was read and reviewed for the research task.
 $pins = @{
     StreamingSession = @{ Url = "https://github.com/apple/StreamingSession.git";    Commit = "b8a3b7502f5f3a46553f957ec0a841c6b27ab069" }
-    Driver           = @{ Url = "https://github.com/mbucchia/OpenVR-CloudXR.git";   Commit = "" }  # set when first fetched
+    Driver           = @{ Url = "https://github.com/mbucchia/OpenVR-CloudXR.git";   Commit = "1d40058" }
 }
 $nvidia = @{
     Runtime = @{ Version = "6.2.3"; File = "CloudXR-6.2.3-Win64-sdk.zip"
@@ -82,6 +86,19 @@ Copy-Item (Join-Path $sample "StreamingSession-WindowsApp") $endpointSrc -Recurs
 # is an error for some commands.
 Remove-Item (Join-Path $endpointSrc "FoveatedStreamingSample.csproj"), (Join-Path $endpointSrc "FoveatedStreamingSample.sln") -ErrorAction SilentlyContinue
 Copy-Item (Join-Path $PSScriptRoot "Endpoint.csproj") (Join-Path $endpointSrc "Endpoint.csproj")
+# Two changes to our copy of the sample, none to Apple's files in src\:
+# - it starts with our app's bundle ID filled in, so there is nothing to type on the PC;
+# - its "Fix" button is switched off. It would make CloudXR the OpenXR runtime for the whole PC,
+#   which belongs to whatever VR software is installed (KRVR here). The SteamVR driver loads
+#   CloudXR from its own folder and does not need it.
+function Edit-Copy([string]$File, [string]$Old, [string]$New) {
+    $path = Join-Path $endpointSrc $File
+    $text = [IO.File]::ReadAllText($path)
+    if (-not $text.Contains($Old)) { throw "$File no longer contains '$Old': the sample changed, look at it again" }
+    [IO.File]::WriteAllText($path, $text.Replace($Old, $New), (New-Object Text.UTF8Encoding $true))
+}
+Edit-Copy "Properties\Settings.Designer.cs" 'DefaultSettingValueAttribute("com.company.placeHolderBundleID")' "DefaultSettingValueAttribute(`"$BundleId`")"
+Edit-Copy "MainWindow.xaml" '<Button Content="Fix"' '<Button Content="Fix" IsEnabled="False" ToolTip="Switched off for this test: it would change the OpenXR runtime for the whole PC"'
 $endpoint = Join-Path $Root "endpoint"
 $endpointBuild = Join-Path $work "endpoint-out"
 Invoke-Checked "building Apple's endpoint" {
@@ -98,14 +115,40 @@ if (-not $AcceptNvidiaLicense) {
     return
 }
 
+# ---- the SteamVR driver's source, with NVIDIA's SDK as a submodule ---------------------------
+$driverSrc = Get-Source "OpenVR-CloudXR" $pins.Driver.Url $pins.Driver.Commit -Submodules
+# The endpoint's runtime and the one the driver loads should be the same version: take the one
+# the driver was written against, when NVIDIA still offers it.
+$sdkVersion = Join-Path $driverSrc "external\cloudxr\runtime\VERSION"
+if (Test-Path $sdkVersion) {
+    $wanted = (Get-Content $sdkVersion -Raw).Trim()
+    if ($wanted -match '^\d+\.\d+\.\d+$' -and $wanted -ne $nvidia.Runtime.Version) {
+        $notes.Add("runtime version taken from the driver's SDK: $wanted (the script's own was $($nvidia.Runtime.Version))")
+        $nvidia.Runtime.Version = $wanted
+        $nvidia.Runtime.File = "CloudXR-$wanted-Win64-sdk.zip"
+        $nvidia.Runtime.Url = "https://api.ngc.nvidia.com/v2/resources/org/nvidia/cloudxr-runtime/$wanted/files?redirect=true&path=CloudXR-$wanted-Win64-sdk.zip"
+    }
+}
+
 # ---- NVIDIA's runtime and Stream Manager, from NVIDIA ----------------------------------------
+function Test-Zip([string]$File) {
+    if (-not (Test-Path $File) -or (Get-Item $File).Length -lt 1000) { return $false }
+    $head = New-Object byte[] 2
+    $stream = [IO.File]::OpenRead($File)
+    try { [void]$stream.Read($head, 0, 2) } finally { $stream.Dispose() }
+    $head[0] -eq 0x50 -and $head[1] -eq 0x4B   # "PK"
+}
 $downloads = Join-Path $Root "downloads"
 New-Item -ItemType Directory -Force $downloads | Out-Null
 foreach ($part in $nvidia.Runtime, $nvidia.Manager) {
     $file = Join-Path $downloads $part.File
-    if (-not (Test-Path $file)) {
+    if (-not (Test-Zip $file)) {
         Write-Host "Downloading $($part.File) from NVIDIA"
-        Invoke-WebRequest -UseBasicParsing $part.Url -OutFile $file
+        # NVIDIA's address answers with a redirect to the file. curl follows it; Windows
+        # PowerShell's own web request kept the redirect's few bytes instead.
+        & curl.exe -sSL --fail -o $file $part.Url
+        if ($LASTEXITCODE) { throw "Downloading $($part.File) failed (curl exit code $LASTEXITCODE)" }
+        if (-not (Test-Zip $file)) { throw "$($part.File) from NVIDIA is not a zip file" }
     }
     $notes.Add("$($part.File) sha256 " + (Get-FileHash $file -Algorithm SHA256).Hash)
 }
@@ -122,22 +165,41 @@ New-Item -ItemType Directory -Force $runtimeDir | Out-Null
 Copy-Item (Join-Path $unpacked "manager\Server\*") $server -Recurse
 Copy-Item (Join-Path $unpacked "runtime\*") $runtimeDir -Recurse
 Copy-Item (Join-Path $unpacked "manager\SampleClient\NvStreamManagerClient.dll") $endpoint -Force
+$notes.Add("endpoint has NVIDIA's Stream Manager $($nvidia.Manager.Version) and runtime $($nvidia.Runtime.Version)")
 
-# ---- the SteamVR driver ------------------------------------------------------------------------
-$driverSrc = Get-Source "OpenVR-CloudXR" $pins.Driver.Url $pins.Driver.Commit -Submodules
+# ---- the SteamVR driver, built ---------------------------------------------------------------
 $msbuild = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.Component.MSBuild -find "MSBuild\**\Bin\MSBuild.exe" | Select-Object -First 1
 if (-not $msbuild) { throw "MSBuild was not found (Visual Studio Build Tools 2022 with the C++ workload is needed)" }
 $solution = Get-ChildItem $driverSrc -Filter *.sln | Select-Object -First 1
 if (-not $solution) { throw "No solution file in $driverSrc" }
+# The driver's project lists its one NuGet package the old way (packages.config), which a plain
+# build does not fetch and nuget.exe is not on this PC: MSBuild can, when asked like this.
+Invoke-Checked "fetching the driver's NuGet package" {
+    & $msbuild $solution.FullName -t:Restore -p:RestorePackagesConfig=true -nologo -v:minimal -p:Configuration=Release -p:Platform=x64
+}
 Invoke-Checked "building the SteamVR driver" {
-    & $msbuild $solution.FullName -restore -m -nologo -v:minimal -p:Configuration=Release -p:Platform=x64
+    & $msbuild $solution.FullName -m -nologo -v:minimal -p:Configuration=Release -p:Platform=x64
 }
 $built = Join-Path $driverSrc "bin\distribution"
 if (-not (Test-Path $built)) { throw "The driver build left no $built" }
 $driver = Join-Path $Root "driver"
 if (Test-Path $driver) { Remove-Item $driver -Recurse -Force }
 Copy-Item $built $driver -Recurse
-$notes.Add("driver built: $driver")
+# The driver loads the runtime from its own folder: give it the same files the endpoint has.
+$driverBin = Join-Path $driver "bin\win64"
+if (-not (Test-Path $driverBin)) { throw "The built driver has no bin\win64 folder" }
+Get-ChildItem (Join-Path $unpacked "runtime") -File | Where-Object Extension -ne ".lib" | Copy-Item -Destination $driverBin -Force
+# The driver's own defaults, in our copy of it: SteamVR's settings file is not touched.
+$defaults = Join-Path $driver "resources\settings\default.vrsettings"
+if (-not (Test-Path $defaults)) { throw "The built driver has no resources\settings\default.vrsettings" }
+$text = [IO.File]::ReadAllText($defaults)
+$off = '"enable_hand_tracking": false'
+$on = '"enable_hand_tracking": true'
+if ($HandTracking) {
+    if ($text.Contains($off)) { [IO.File]::WriteAllText($defaults, $text.Replace($off, $on)) }
+    elseif (-not $text.Contains($on)) { throw "default.vrsettings has no enable_hand_tracking setting: the driver changed, look at it again" }
+}
+$notes.Add("driver built: $driver (runtime $($nvidia.Runtime.Version) beside it, hand tracking $(if ($HandTracking) { 'on' } else { 'as shipped' }))")
 
 $notes | Set-Content (Join-Path $Root "built.txt")
 $notes | ForEach-Object { Write-Host $_ }
