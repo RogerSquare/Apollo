@@ -784,6 +784,11 @@ namespace confighttp {
 
     print_req(request);
 
+    // Fork: said in the log, see the same note in nvhttp's cancel().
+    auto agent = request->header.find("User-Agent");
+    BOOST_LOG(info) << "Ending the running app, asked for over the local API from ["sv << net::addr_to_normalized_string(request->remote_endpoint().address())
+                    << "] by ["sv << (agent == request->header.end() ? "a program that did not name itself"s : agent->second) << ']';
+
     proc::proc.terminate();
     nlohmann::json output_tree;
     output_tree["status"] = true;

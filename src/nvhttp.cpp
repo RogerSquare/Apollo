@@ -1592,6 +1592,10 @@ namespace nvhttp {
     tree.put("root.cancel", 1);
     tree.put("root.<xmlattr>.status_code", 200);
 
+    // Fork: said in the log, because an app that ends seconds after it was started is otherwise
+    // a riddle: the same lines follow whoever asked.
+    BOOST_LOG(info) << "Quit asked for by ["sv << named_cert_p->name << ']';
+
     rtsp_stream::terminate_sessions();
 
     if (proc::proc.running() > 0) {

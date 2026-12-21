@@ -79,6 +79,8 @@ public sealed class ApolloApi : IDisposable
             ServerCertificateCustomValidationCallback = (req, _, _, _) => req.RequestUri is { IsLoopback: true },
         };
         _http = new HttpClient(handler) { BaseAddress = new Uri(WebUi + "/"), Timeout = TimeSpan.FromSeconds(4) };
+        // The host's log names whoever asks it to end a running app: say who this is.
+        _http.DefaultRequestHeaders.UserAgent.ParseAdd("PythiaHostTray/" + (typeof(ApolloApi).Assembly.GetName().Version?.ToString(3) ?? "0"));
     }
 
     public async Task<ApolloStatus> GetStatusAsync()

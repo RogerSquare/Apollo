@@ -2087,8 +2087,26 @@ namespace stream {
         task_pool.cancel(force_kill);
       });
 
-      // fork: the device's virtual Steam Controller goes with its stream
-      steamctl::close(session.device_uuid);
+      // fork: the device's virtual Steam Controller goes with its stream. But a device can leave
+      // a stream behind that it started and never joined (it gave up and started another), and
+      // that one runs into its ping timeout seconds later: it must not take the controller of
+      // the stream the device is on now. Seen 2026-12-20: the controller went dead four seconds
+      // into a stream, when the leftover of the launch before it timed out.
+      bool device_streams_elsewhere = false;
+      if (session.broadcast_ref) {
+        auto lg = session.broadcast_ref->control_server._sessions.lock();
+        for (auto *other : *session.broadcast_ref->control_server._sessions) {
+          if (other != &session && other->control.peer && other->device_uuid == session.device_uuid) {
+            device_streams_elsewhere = true;
+            break;
+          }
+        }
+      }
+      if (device_streams_elsewhere) {
+        BOOST_LOG(info) << "Virtual Steam Controller: kept, ["sv << session.device_name << "] has another stream running"sv;
+      } else {
+        steamctl::close(session.device_uuid);
+      }
 
       BOOST_LOG(debug) << "Waiting for video to end..."sv;
       session.videoThread.join();

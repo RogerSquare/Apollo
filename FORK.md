@@ -463,3 +463,11 @@ build-tests\tests\test_sunshine.exe --gtest_filter=HostPolicy*
   commands still have seconds to go, so a companion that waits for "nothing running" before it
   saves an app (the tray's Steam catalog) arrives exactly then. Seen 2026-12-19 23:38: the undo
   commands ran twice, then an access violation, and the service restarted Apollo.
+- `src/stream.cpp`: a stream that ends leaves the device's virtual Steam Controller alone when the
+  same device has another stream connected. A device that gives up on a launch and starts another
+  leaves the first stream behind until its ping timeout, seconds into the second. Seen 2026-12-20
+  18:53:07: the controller of the live stream was removed four seconds in.
+- `src/nvhttp.cpp`, `src/confighttp.cpp`: the log says who asked to end the running app
+  (`Quit asked for by [device]`; `Ending the running app, asked for over the local API from
+  [address] by [program]`). The tray names itself (`PythiaHostTray/<version>`) in its requests.
+  Before, an app ended seconds after its launch left no trace of who had asked.
