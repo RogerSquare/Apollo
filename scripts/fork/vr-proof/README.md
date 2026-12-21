@@ -68,6 +68,12 @@ quarter turn off, at the wrist, pointing about 40 degrees low. `driver-pythia.pa
 `hands.py` shows and changes these while SteamVR runs (`hands.py set pitch 10`). It needs the
 OpenVR bindings for Python (`pip install --target <folder> openvr`, then `PYTHONPATH=<folder>`).
 
+`test-receiver.py` is the small program the headset's VR test screen talks to on TCP 47995: it
+keeps Pythia's test readings in files beside itself, and its second door (`/pythia-hands`) takes
+the six numbers from the steppers on that screen and hands them to the driver, within limits. It
+never starts SteamVR. Plain text over the home network, no sign-in: for the owner's tests only,
+not for Pythia Host. It needs the same OpenVR bindings.
+
 ## What comes from where
 
 - Apple's endpoint: github.com/apple/StreamingSession (MIT), commit pinned in `build.ps1`. Built
