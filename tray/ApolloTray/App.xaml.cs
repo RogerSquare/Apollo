@@ -467,6 +467,8 @@ public partial class App : Application
         };
         if (s.Live) items.Add(new("Disconnect", () => _ = EndAsync()));
         items.Add(new("Setup\u2026", () => OpenSetup()));
+        // Straight to the PIN: it is what a headset that shows one sends its user here for.
+        items.Add(new("Pair a device\u2026", () => OpenSetup(SetupWindow.Page.Pair)));
         items.Add(new("Open the web console", () => Process.Start(new ProcessStartInfo(ApolloApi.WebUi) { UseShellExecute = true })));
         items.Add(new("Show when a device connects", () => ShowOnConnect = !ShowOnConnect, Checked: ShowOnConnect, Radio: false));
         items.Add(new("Pause media when a game starts", () => GameMediaPause.Enabled = !GameMediaPause.Enabled,
