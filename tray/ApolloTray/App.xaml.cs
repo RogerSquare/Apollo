@@ -57,7 +57,7 @@ public partial class App : Application
             if (a == "--setup") wantSetup = SetupWindow.Page.Check;
             else if (a.StartsWith("--setup=", StringComparison.Ordinal) && Enum.TryParse<SetupWindow.Page>(a["--setup=".Length..], true, out var asked)) wantSetup = asked;
         }
-        // Hidden, all three for testing; none shows a window or changes anything on the PC.
+        // Hidden, all for testing; none shows a window or changes anything on the PC.
         // --setup-shots <folder> draws every screen of the setup window into pictures;
         // --setup-selftest <file> puts the window through its steps against made-up PCs;
         // --check-pc <file> writes what the first setup screen would say about this PC.
@@ -72,6 +72,12 @@ public partial class App : Application
         if (ArgAfter(e.Args, "--setup-selftest") is string selfTest)
         {
             RunThenExit(async () => Environment.ExitCode = await SetupSelfTest.RunAsync(selfTest), selfTest + ".error.txt");
+            return;
+        }
+        // --vr-selftest <file> checks the reading of VR game lists against made-up input.
+        if (ArgAfter(e.Args, "--vr-selftest") is string vrTest)
+        {
+            RunThenExit(() => { Environment.ExitCode = SteamVrSelfTest.Run(vrTest); return Task.CompletedTask; }, vrTest + ".error.txt");
             return;
         }
         if (ArgAfter(e.Args, "--check-pc") is string checkFile)
@@ -173,7 +179,17 @@ public partial class App : Application
         });
     }
 
-    /// <summary>What the first setup screen would say about this PC, as text. Reads only.</summary>
+    /// <summary>The Steam games that could be VR games: the installed ones and the rest of the owner's list. Not shortcuts.</summary>
+    static IReadOnlyList<int> VrCandidates(IEnumerable<SteamGame> installed, IEnumerable<OwnedGame> owned) =>
+        installed.Where(g => g.Shortcut == null).Select(g => g.AppId).Concat(owned.Select(g => g.AppId)).Distinct().ToList();
+
+    static string VrNames(IReadOnlyDictionary<int, VrKind> vr, VrKind kind, IReadOnlyDictionary<int, string> names)
+    {
+        var found = vr.Where(g => g.Value == kind).Select(g => names.TryGetValue(g.Key, out var name) ? name : $"app {g.Key}").OrderBy(n => n, StringComparer.OrdinalIgnoreCase).ToList();
+        return found.Count == 0 ? "none" : string.Join(" | ", found);
+    }
+
+    /// <summary>What the first setup screen would say about this PC, as text. Reads only, but for asking Steam's store which games are VR games.</summary>
     static async Task WriteCheckAsync(string file)
     {
         using var api = new ApolloApi();
@@ -182,6 +198,17 @@ public partial class App : Application
         var net = PcCheck.Network(host.Info?.Address);
         var steam = PcCheck.Steam();
         var report = PcCheck.Build(host, cards, net, steam, Environment.OSVersion.Version.Build);
+        // The VR games, asked for the way the running tray asks: the store only about games it has not answered for.
+        var steamPath = SteamLibrary.SteamPath();
+        IReadOnlyList<SteamGame> here = steamPath == null ? Array.Empty<SteamGame>() : SteamLibrary.Scan(steamPath);
+        IReadOnlyList<OwnedGame> owned = steamPath != null && SteamOwned.HasKey ? SteamOwned.Stored(SteamOwned.AccountId(steamPath)).Games : Array.Empty<OwnedGame>();
+        var ids = VrCandidates(here, owned);
+        var (asked, vrError) = steamPath == null ? (0, null) : await SteamVr.RefreshAsync(ids);
+        IReadOnlySet<int> listed = steamPath == null ? new HashSet<int>() : SteamVr.ListedBySteamVr(steamPath);
+        IReadOnlyDictionary<int, VrKind> vr = steamPath == null ? new Dictionary<int, VrKind>() : SteamVr.Among(ids, steamPath);
+        var vrFacts = SteamVr.Facts(steamPath, here, vr);
+        var names = here.Where(g => g.Shortcut == null).Select(g => (g.AppId, g.Name)).Concat(owned.Select(g => (g.AppId, g.Name)))
+            .GroupBy(g => g.AppId).ToDictionary(g => g.Key, g => g.First().Name);
         var lines = new List<string>
         {
             $"host reachable: {host.Reachable}; says what it encodes: {host.Info != null}",
@@ -190,7 +217,12 @@ public partial class App : Application
             $"network: connected={net.Connected} wireless={net.Wireless} speed={net.BitsPerSecond}",
             $"steam: installed={steam.Installed} signed in={steam.SignedIn} games={steam.Games} key stored={steam.HasKey} owned={steam.Owned} not installed={steam.NotInstalled}",
             $"desk sound control present: {PcCheck.HandoffPresent()}",
-            $"streaming devices are told: {System.Text.Json.JsonSerializer.Serialize(ApolloApi.SetupFor(steam))}",
+            $"vr: SteamVR installed={vrFacts.SteamVr} card={VrPc.Card?.Name ?? "none that CloudXR runs on"} driver={(VrPc.Card is { } c ? VrPc.NvidiaVersion(c.WindowsDriver)?.ToString() ?? c.WindowsDriver : "-")} new enough={vrFacts.Driver}",
+            $"vr games: SteamVR lists {listed.Count} installed; Steam's store was asked about {asked} game(s) just now{(vrError == null ? "" : " (" + vrError + ")")}; answers are kept for {SteamVr.Stored().Kinds.Count}",
+            $"vr games, only in a headset: {VrNames(vr, VrKind.Only, names)}",
+            $"vr games, also on a screen: {VrNames(vr, VrKind.Supported, names)}",
+            $"streaming devices are told: {System.Text.Json.JsonSerializer.Serialize(ApolloApi.SetupFor(steam, vrFacts))}",
+            $"streaming devices are told, vr: {System.Text.Json.JsonSerializer.Serialize(ApolloApi.VrFor(vr))}",
             $"first start for this account: {SetupState.FirstStartForThisAccount()}",
             "",
         };
@@ -352,6 +384,7 @@ public partial class App : Application
         try
         {
             await RefreshOwnedIfDueAsync();
+            await RefreshVrAsync();
             await PublishLibraryAsync();
             var enabled = SteamCatalog.Enabled;
             var plan = await Task.Run(() => _catalog.PlanAsync(_api, enabled));
@@ -383,6 +416,20 @@ public partial class App : Application
     }
 
     /// <summary>
+    /// Asks Steam's store which of the owner's games are VR games, for the ones it has not been
+    /// asked about yet. By game number only. Only from here, where nothing is being streamed.
+    /// </summary>
+    static async Task RefreshVrAsync()
+    {
+        if (SteamLibrary.SteamPath() is not string steam) return;
+        var here = await Task.Run(() => SteamLibrary.Scan(steam));
+        IReadOnlyList<OwnedGame> owned = SteamOwned.HasKey ? SteamOwned.Stored(SteamOwned.AccountId(steam)).Games : Array.Empty<OwnedGame>();
+        var (asked, error) = await SteamVr.RefreshAsync(VrCandidates(here, owned));
+        if (error != null) Log.Info($"VR games: Steam's store was not asked. {error}");
+        else if (asked > 0) Log.Info($"VR games: asked Steam's store about {asked} game(s); {SteamVr.Stored().Kinds.Count(g => g.Value != VrKind.No)} of the owner's games are VR games");
+    }
+
+    /// <summary>
     /// Gives Apollo what devices are shown about the Steam library, whenever it has changed: the
     /// games not installed here (a new fetch, a game installed or removed, the key taken away),
     /// and when each installed game was last played, which changes every time one is.
@@ -398,14 +445,16 @@ public partial class App : Application
         var missing = SteamOwned.NotInstalled(owned, here.Where(g => g.Shortcut == null).Select(g => g.AppId));
         IReadOnlySet<long> favorites = steam == null ? new HashSet<long>() : SteamLibrary.Favorites(steam);
         var facts = new SteamFacts(steam != null, account != null, here.Count, hasKey, owned.Count, missing.Count);
-        var mark = $"{facts}|{fetched:o}|{missing.Count}|{string.Join(",", here.OrderBy(g => g.Source, StringComparer.Ordinal).Select(g => $"{g.Source}@{g.LastPlayed}"))}|{string.Join(",", favorites.OrderBy(f => f))}";
+        IReadOnlyDictionary<int, VrKind> vr = steam == null ? new Dictionary<int, VrKind>() : SteamVr.Among(VrCandidates(here, owned), steam);
+        var vrFacts = SteamVr.Facts(steam, here, vr);
+        var mark = $"{facts}|{fetched:o}|{missing.Count}|{string.Join(",", here.OrderBy(g => g.Source, StringComparer.Ordinal).Select(g => $"{g.Source}@{g.LastPlayed}"))}|{string.Join(",", favorites.OrderBy(f => f))}|{vrFacts}|{string.Join(",", vr.Select(g => $"{g.Key}:{g.Value}"))}";
         if (mark == _librarySent) return;
-        if (await _api.SetLibraryAsync(missing, here, favorites, facts))
+        if (await _api.SetLibraryAsync(missing, here, favorites, facts, vr, vrFacts))
         {
             var first = _librarySent == null;
             _librarySent = mark;
             // Not a line for every game played: the first time, and when the not-installed count is worth saying.
-            if (first) Log.Info($"Steam library: gave the host {missing.Count} game(s) that are not installed here, when {here.Count(g => g.LastPlayed > 0)} installed one(s) were last played, and {favorites.Count} favorite(s)");
+            if (first) Log.Info($"Steam library: gave the host {missing.Count} game(s) that are not installed here, when {here.Count(g => g.LastPlayed > 0)} installed one(s) were last played, {favorites.Count} favorite(s), and {vr.Count} VR game(s)");
         }
     }
 
