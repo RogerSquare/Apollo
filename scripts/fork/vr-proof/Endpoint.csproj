@@ -1,0 +1,33 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    Builds Apple's StreamingSession-WindowsApp (MIT) as it is, without the .NET Framework 4.7.2
+    targeting pack or nuget.exe: build.ps1 copies the sample's folder and puts this file in it.
+    Nothing of Apple's is changed. NVIDIA's files are not needed to build, only to run.
+  -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net472</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
+    <PlatformTarget>x64</PlatformTarget>
+    <RootNamespace>FoveatedStreaming.WindowsSample</RootNamespace>
+    <AssemblyName>FoveatedStreamingSample</AssemblyName>
+    <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
+    <LangVersion>latest</LangVersion>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <NoWarn>$(NoWarn);CS0168;CS0649;CS0414;NU1701</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- The sample's own project file and package list are not part of this build. -->
+    <None Remove="FoveatedStreamingSample.csproj;packages.config;NuGet.config" />
+    <Reference Include="System.Net.Http" />
+    <PackageReference Include="Makaretu.Dns.Multicast.New" Version="0.38.0" />
+    <PackageReference Include="Makaretu.Dns.New" Version="3.1.2" />
+    <PackageReference Include="Newtonsoft.Json" Version="13.0.3" />
+    <PackageReference Include="QRCoder" Version="1.6.0" />
+    <PackageReference Include="System.Reactive" Version="5.0.0" />
+    <PackageReference Include="Common.Logging" Version="3.4.1" />
+  </ItemGroup>
+</Project>
