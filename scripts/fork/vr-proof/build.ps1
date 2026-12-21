@@ -128,7 +128,7 @@ if (-not $AcceptNvidiaLicense) {
 $driverSrc = Get-Source "OpenVR-CloudXR" $pins.Driver.Url $pins.Driver.Commit -Submodules
 # Our one change to the driver's code, kept as a patch beside this script and put on a clean file.
 $patch = Join-Path $PSScriptRoot "driver-pythia.patch"
-Invoke-Checked "resetting the patched file" { git -C $driverSrc checkout --quiet -- driver_cloudxr/HmdDriver.cpp }
+Invoke-Checked "resetting the patched files" { git -C $driverSrc checkout --quiet -- driver_cloudxr/HmdDriver.cpp driver_cloudxr/HandDriver.cpp }
 Invoke-Checked "applying driver-pythia.patch" { git -C $driverSrc apply $patch }
 $notes.Add("driver source carries driver-pythia.patch")
 # The endpoint's runtime and the one the driver loads should be the same version: take the one

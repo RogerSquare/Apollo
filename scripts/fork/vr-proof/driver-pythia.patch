@@ -1,3 +1,52 @@
+diff --git a/driver_cloudxr/HandDriver.cpp b/driver_cloudxr/HandDriver.cpp
+index 7d16c66..5305119 100644
+--- a/driver_cloudxr/HandDriver.cpp
++++ b/driver_cloudxr/HandDriver.cpp
+@@ -420,6 +420,7 @@ namespace {
+                         pose.vecAngularVelocity[2] = velocity.angularVelocity.z;
+                     }
+ 
++                    UpdatePoseOffset();
+                     DirectX::XMVECTOR position, orientation, scale;
+                     DirectX::XMMatrixDecompose(&scale, &orientation, &position, m_poseOffset);
+                     pose.vecDriverFromHeadTranslation[0] = DirectX::XMVectorGetX(position);
+@@ -797,7 +798,36 @@ namespace {
+         bool m_isActive = false;
+         bool m_isYieldingToController = false;
+ 
++        // Pythia: where a held thing sits in the hand. SteamVR is given the wrist, and a wrist does not lie the
++        // way a game expects a controller to lie in the hand, so a gun points along the wrong axis. These six
++        // settings place the "controller" relative to the wrist: three turns in degrees (applied roll first,
++        // around the line to the fingers; then pitch; then yaw) and a shift in metres. They are given for the
++        // right hand and mirrored for the left, and read again a few times a second, so they can be changed
++        // while playing. All zero, the wrist is passed on as it is.
++        void UpdatePoseOffset() {
++            if (m_poseOffsetCountdown-- > 0) {
++                return;
++            }
++            m_poseOffsetCountdown = 30;
++
++            const auto get = [](const char* key) {
++                vr::EVRSettingsError error = vr::VRSettingsError_None;
++                const float value = vr::VRSettings()->GetFloat("driver_cloudxr", key, &error);
++                return error == vr::VRSettingsError_None ? value : 0.f;
++            };
++            const float side = m_role == vr::TrackedControllerRole_LeftHand ? -1.f : 1.f;
++            const DirectX::XMVECTOR orientation = DirectX::XMQuaternionRotationRollPitchYaw(
++                DEG_TO_RAD(get("hand_pose_pitch")),
++                DEG_TO_RAD(get("hand_pose_yaw")) * side,
++                DEG_TO_RAD(get("hand_pose_roll")) * side);
++            const DirectX::XMVECTOR position =
++                DirectX::XMVectorSet(get("hand_pose_x") * side, get("hand_pose_y"), get("hand_pose_z"), 0.f);
++            m_poseOffset = DirectX::XMMatrixAffineTransformation(
++                DirectX::g_XMOne, DirectX::XMVectorZero(), orientation, position);
++        }
++
+         DirectX::XMMATRIX m_poseOffset = DirectX::XMMatrixIdentity();
++        int m_poseOffsetCountdown = 0;
+     };
+ } // namespace
+ 
 diff --git a/driver_cloudxr/HmdDriver.cpp b/driver_cloudxr/HmdDriver.cpp
 index 1748129..a9336b8 100644
 --- a/driver_cloudxr/HmdDriver.cpp
