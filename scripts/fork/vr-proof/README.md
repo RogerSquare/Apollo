@@ -11,6 +11,7 @@ Everything lives in one folder, `D:\Pythia-VR` by default. Nothing is installed.
 | `build.ps1` | Fetches Apple's sample and builds its Windows endpoint | Files in `D:\Pythia-VR` |
 | `build.ps1 -AcceptNvidiaLicense` | Also downloads NVIDIA's runtime and Stream Manager and builds the SteamVR driver. The switch says the PC's owner has accepted NVIDIA's CloudXR licence | Files in `D:\Pythia-VR` |
 | `firewall.ps1 add` / `remove` | Lets the three programs be reached from the local subnet, and takes that away | Six rules named "Pythia VR test: ..."; one administrator prompt each way |
+| `host.ps1 stop` / `start` | Stops and starts the Pythia Host service. Not needed for a test: CloudXR listens on TCP 48322, not on Pythia Host's 48010. Kept for the case that the two ever do clash | The service; one administrator prompt each way |
 | `steamvr.ps1 snapshot` | Copies SteamVR's two files, once | Files in `D:\Pythia-VR\steamvr-before` |
 | `steamvr.ps1 use-cloudxr` | Makes our driver the only extra driver SteamVR loads | `openvrpaths.vrpath`, through Valve's `vrpathreg` |
 | `steamvr.ps1 restore` | Puts SteamVR's two files back byte for byte, checked by SHA-256 | Back as before |
@@ -30,6 +31,24 @@ Everything lives in one folder, `D:\Pythia-VR` by default. Nothing is installed.
    runtime and never reaches this driver.
 6. Afterwards: quit the game, close SteamVR, Disconnect in the endpoint and close it, then
    `steamvr.ps1 restore` and `firewall.ps1 remove`.
+
+## What the first run found (2026-12-21)
+
+Space Pirate Trainer ran in a Vision Pro through this chain, at 90 frames a second with frames
+encoded in about 2.5 ms, eye-tracked foveation on, played with bare hands. Three things had to be
+dealt with, and `build.ps1` now does all three:
+
+- The driver guesses the refresh rate from frame timing and told SteamVR a new rate 105 times in
+  three minutes, which showed as stutter. `driver-pythia.patch` makes it hold one rate
+  (`fixed_refresh_rate`, 90).
+- Bare-hand input only comes through the driver's own hand tracking, which ships off. With it on,
+  CloudXR's second copy of each hand (a "hand interaction" controller) kept taking the hand over.
+  The patch adds `prefer_hands`: a tracked hand stays in control. A hand out of the cameras' view
+  still drops out.
+- SteamVR opens Room Setup for a headset it has not seen, which pushes the game out. Close Room
+  Setup and start the game again. The floor height is then a guess.
+
+Do not start a game from Pythia's library during a test: that is the flat streaming path.
 
 ## What comes from where
 

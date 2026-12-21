@@ -27,8 +27,14 @@ param(
     [string]$Root = "D:\Pythia-VR",
     # The headset app the endpoint advertises itself for.
     [string]$BundleId = "dev.rogersquare.pythia",
-    # The driver ships with hand tracking off. On, for playing without controllers.
+    # Play with bare hands. The driver takes hand input only through its own hand tracking, which
+    # ships off; and CloudXR presents bare hands a second time, as controllers, so as shipped the two
+    # keep swapping. On: hand tracking on, and a tracked hand always stays in control (driver-pythia.patch).
     [bool]$HandTracking = $true,
+    # The rate the driver tells SteamVR and holds (driver-pythia.patch). 0: guess, as shipped.
+    [int]$RefreshRate = 90,
+    # Rebuild the driver and nothing else: for when the endpoint is running and its files are in use.
+    [switch]$DriverOnly,
     [switch]$AcceptNvidiaLicense
 )
 
@@ -77,6 +83,8 @@ function Get-Source([string]$Name, [string]$Url, [string]$Commit, [switch]$Submo
 }
 
 # ---- Apple's Windows endpoint ---------------------------------------------------------------
+$endpoint = Join-Path $Root "endpoint"
+if (-not $DriverOnly) {
 $sample = Get-Source "StreamingSession" $pins.StreamingSession.Url $pins.StreamingSession.Commit
 $endpointSrc = Join-Path $work "endpoint-src"
 if (Test-Path $endpointSrc) { Remove-Item $endpointSrc -Recurse -Force }
@@ -99,7 +107,6 @@ function Edit-Copy([string]$File, [string]$Old, [string]$New) {
 }
 Edit-Copy "Properties\Settings.Designer.cs" 'DefaultSettingValueAttribute("com.company.placeHolderBundleID")' "DefaultSettingValueAttribute(`"$BundleId`")"
 Edit-Copy "MainWindow.xaml" '<Button Content="Fix"' '<Button Content="Fix" IsEnabled="False" ToolTip="Switched off for this test: it would change the OpenXR runtime for the whole PC"'
-$endpoint = Join-Path $Root "endpoint"
 $endpointBuild = Join-Path $work "endpoint-out"
 Invoke-Checked "building Apple's endpoint" {
     dotnet build (Join-Path $endpointSrc "Endpoint.csproj") -c Release -o $endpointBuild --nologo -v quiet
@@ -108,7 +115,9 @@ New-Item -ItemType Directory -Force $endpoint | Out-Null
 # Only the built program is replaced: NVIDIA's files from an earlier run stay where they are.
 Copy-Item (Join-Path $endpointBuild "*") $endpoint -Recurse -Force
 $notes.Add("endpoint built: " + (Join-Path $endpoint "FoveatedStreamingSample.exe"))
+}
 
+if ($DriverOnly -and -not $AcceptNvidiaLicense) { throw "-DriverOnly needs -AcceptNvidiaLicense: the driver is built on NVIDIA's SDK" }
 if (-not $AcceptNvidiaLicense) {
     $notes.Add("NVIDIA's parts were not fetched: the driver and the runtime need -AcceptNvidiaLicense, which is the PC owner's to give")
     $notes | ForEach-Object { Write-Host $_ }
@@ -117,6 +126,11 @@ if (-not $AcceptNvidiaLicense) {
 
 # ---- the SteamVR driver's source, with NVIDIA's SDK as a submodule ---------------------------
 $driverSrc = Get-Source "OpenVR-CloudXR" $pins.Driver.Url $pins.Driver.Commit -Submodules
+# Our one change to the driver's code, kept as a patch beside this script and put on a clean file.
+$patch = Join-Path $PSScriptRoot "driver-pythia.patch"
+Invoke-Checked "resetting the patched file" { git -C $driverSrc checkout --quiet -- driver_cloudxr/HmdDriver.cpp }
+Invoke-Checked "applying driver-pythia.patch" { git -C $driverSrc apply $patch }
+$notes.Add("driver source carries driver-pythia.patch")
 # The endpoint's runtime and the one the driver loads should be the same version: take the one
 # the driver was written against, when NVIDIA still offers it.
 $sdkVersion = Join-Path $driverSrc "external\cloudxr\runtime\VERSION"
@@ -156,6 +170,7 @@ $unpacked = Join-Path $work "nvidia"
 if (Test-Path $unpacked) { Remove-Item $unpacked -Recurse -Force }
 Expand-Archive (Join-Path $downloads $nvidia.Runtime.File) (Join-Path $unpacked "runtime")
 Expand-Archive (Join-Path $downloads $nvidia.Manager.File) (Join-Path $unpacked "manager")
+if (-not $DriverOnly) {
 # The layout Apple's sample asks for (StreamingSession-WindowsApp\README.md): the Stream Manager
 # only finds a runtime inside a folder named after its version.
 $server = Join-Path $endpoint "Server"
@@ -166,6 +181,7 @@ Copy-Item (Join-Path $unpacked "manager\Server\*") $server -Recurse
 Copy-Item (Join-Path $unpacked "runtime\*") $runtimeDir -Recurse
 Copy-Item (Join-Path $unpacked "manager\SampleClient\NvStreamManagerClient.dll") $endpoint -Force
 $notes.Add("endpoint has NVIDIA's Stream Manager $($nvidia.Manager.Version) and runtime $($nvidia.Runtime.Version)")
+}
 
 # ---- the SteamVR driver, built ---------------------------------------------------------------
 $msbuild = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.Component.MSBuild -find "MSBuild\**\Bin\MSBuild.exe" | Select-Object -First 1
@@ -199,7 +215,19 @@ if ($HandTracking) {
     if ($text.Contains($off)) { [IO.File]::WriteAllText($defaults, $text.Replace($off, $on)) }
     elseif (-not $text.Contains($on)) { throw "default.vrsettings has no enable_hand_tracking setting: the driver changed, look at it again" }
 }
-$notes.Add("driver built: $driver (runtime $($nvidia.Runtime.Version) beside it, hand tracking $(if ($HandTracking) { 'on' } else { 'as shipped' }))")
+if ($RefreshRate -gt 0) {
+    $text = [IO.File]::ReadAllText($defaults)
+    $last = '"running_start": 1'
+    if (-not $text.Contains($last)) { throw "default.vrsettings no longer ends with ${last}: the driver changed, look at it again" }
+    [IO.File]::WriteAllText($defaults, $text.Replace($last, "$last,`r`n    `"fixed_refresh_rate`": $RefreshRate"))
+}
+if ($HandTracking) {
+    $text = [IO.File]::ReadAllText($defaults)
+    $last = '"running_start": 1'
+    if (-not $text.Contains($last)) { throw "default.vrsettings no longer has ${last}: the driver changed, look at it again" }
+    [IO.File]::WriteAllText($defaults, $text.Replace($last, "$last,`r`n    `"prefer_hands`": true"))
+}
+$notes.Add("driver built: $driver (runtime $($nvidia.Runtime.Version) beside it, hand tracking $(if ($HandTracking) { 'on, hands stay in control' } else { 'as shipped, off' }), refresh rate $(if ($RefreshRate -gt 0) { "held at $RefreshRate Hz" } else { 'guessed' }))")
 
 $notes | Set-Content (Join-Path $Root "built.txt")
 $notes | ForEach-Object { Write-Host $_ }

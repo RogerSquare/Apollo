@@ -1,0 +1,42 @@
+diff --git a/driver_cloudxr/HmdDriver.cpp b/driver_cloudxr/HmdDriver.cpp
+index 1748129..a9336b8 100644
+--- a/driver_cloudxr/HmdDriver.cpp
++++ b/driver_cloudxr/HmdDriver.cpp
+@@ -1353,8 +1353,18 @@ namespace {
+ 
+             vr::VRDriverInput()->UpdateBooleanComponent(m_components[ComponentPresence], m_frameState.shouldRender, 0);
+ 
++            // Pythia: the rate guessed below swings between 60 and 90 Hz from one frame to the next, and SteamVR
++            // re-times itself on every change, which shows as stutter. With "fixed_refresh_rate" set, hold that rate.
++            static const float k_fixedRefreshRate = [] {
++                vr::EVRSettingsError error = vr::VRSettingsError_None;
++                const float rate = vr::VRSettings()->GetFloat("driver_cloudxr", "fixed_refresh_rate", &error);
++                return error == vr::VRSettingsError_None ? rate : 0.f;
++            }();
++
+             // Without XR_FB_display_refresh_rate, guess the refresh rate from the predicted display period.
+-            if (!m_xrGetDisplayRefreshRateFB) {
++            if (!m_xrGetDisplayRefreshRateFB && k_fixedRefreshRate > 0.f) {
++                SetRefreshRate(k_fixedRefreshRate);
++            } else if (!m_xrGetDisplayRefreshRateFB) {
+                 float refreshRate = 1e9f / m_frameState.predictedDisplayPeriod;
+                 TraceLoggingWriteTagged(
+                     local, "HmdDriver_UpdateHeadProperties", TLArg(refreshRate, "PredictedRefreshRate"));
+@@ -1563,9 +1573,14 @@ namespace {
+             // With XR_EXT_hand_tracking_data_source, the hand is only active when the hand is actually tracked (not
+             // holding a controller), so it has priority. Otherwise, the runtime may derive the hand from the controller
+             // being held, so the controller has priority.
+-            const bool wantsHand = m_extensions.IsEnabled(XR_EXT_HAND_TRACKING_DATA_SOURCE_EXTENSION_NAME)
+-                                       ? isHandActive
+-                                       : isHandActive && !isControllerTracked;
++            // Pythia: CloudXR presents bare hands a second time, as a pair of "hand interaction" controllers, so
++            // the rule below keeps taking a tracked hand away from itself and giving it back. With "prefer_hands"
++            // set, for someone who plays without controllers, a tracked hand always stays in control.
++            static const bool k_preferHands = vr::VRSettings()->GetBool("driver_cloudxr", "prefer_hands");
++            const bool wantsHand =
++                (k_preferHands || m_extensions.IsEnabled(XR_EXT_HAND_TRACKING_DATA_SOURCE_EXTENSION_NAME))
++                    ? isHandActive
++                    : isHandActive && !isControllerTracked;
+             if (wantsHand == m_isHandInControl[side]) {
+                 m_handRoleChangeTime[side] = 0;
+                 return;
