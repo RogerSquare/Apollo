@@ -22,8 +22,9 @@ if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administra
 }
 
 $BuildDir = (Resolve-Path $BuildDir).Path
-$exe = Join-Path $BuildDir $Exe
-if (-not (Test-Path $exe)) { throw "No build found at $exe - run scripts\fork\build.ps1 first" }
+# Not "$exe": PowerShell names ignore case, so that would be the $Exe parameter itself.
+$builtExe = Join-Path $BuildDir $Exe
+if (-not (Test-Path $builtExe)) { throw "No build found at $builtExe - run scripts\fork\build.ps1 first" }
 
 $stateRoot = Join-Path $env:ProgramData 'Pythia Host'
 $backup = Join-Path $stateRoot 'backup-original'
@@ -44,7 +45,7 @@ Start-Sleep -Seconds 2
 
 try {
     Log "Copying $Exe from $BuildDir"
-    Copy-Item $exe (Join-Path $InstallDir $Exe) -Force
+    Copy-Item $builtExe (Join-Path $InstallDir $Exe) -Force
     Get-ChildItem (Join-Path $BuildDir 'tools') -Filter *.exe -File | ForEach-Object { Copy-Item $_.FullName (Join-Path $InstallDir 'tools') -Force }
     foreach ($dll in Get-ChildItem $BuildDir -Filter *.dll -File) {
         Copy-Item $dll.FullName $InstallDir -Force
