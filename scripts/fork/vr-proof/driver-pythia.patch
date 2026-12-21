@@ -1,5 +1,5 @@
 diff --git a/driver_cloudxr/HandDriver.cpp b/driver_cloudxr/HandDriver.cpp
-index 7d16c66..5305119 100644
+index 7d16c66..6b2f303 100644
 --- a/driver_cloudxr/HandDriver.cpp
 +++ b/driver_cloudxr/HandDriver.cpp
 @@ -420,6 +420,7 @@ namespace {
@@ -10,7 +10,36 @@ index 7d16c66..5305119 100644
                      DirectX::XMVECTOR position, orientation, scale;
                      DirectX::XMMatrixDecompose(&scale, &orientation, &position, m_poseOffset);
                      pose.vecDriverFromHeadTranslation[0] = DirectX::XMVectorGetX(position);
-@@ -797,7 +798,36 @@ namespace {
+@@ -561,6 +562,28 @@ namespace {
+                         StorePose(transforms[i], openvrPose);
+                     }
+ 
++                    // Pythia: the skeleton hangs from the device's pose, and the pose offset moves that pose away
++                    // from the wrist. Give the root bone the opposite of the offset, so that a hand a game draws
++                    // stays on the real hand and only the held thing moves.
++                    {
++                        XMVECTOR offsetScale, offsetOrientation, offsetPosition;
++                        XMMatrixDecompose(&offsetScale, &offsetOrientation, &offsetPosition, m_poseOffset);
++                        const XMVECTOR undo = XMQuaternionInverse(offsetOrientation);
++                        auto& root = transforms[BoneRoot];
++                        const XMVECTOR rootOrientation =
++                            XMVectorSet(root.orientation.x, root.orientation.y, root.orientation.z, root.orientation.w);
++                        const XMVECTOR rootPosition =
++                            XMVectorSet(root.position.v[0], root.position.v[1], root.position.v[2], 0.f);
++                        // "First the root as it was, then the offset undone."
++                        const XMVECTOR orientation = XMQuaternionMultiply(rootOrientation, undo);
++                        const XMVECTOR position = XMVector3Rotate(XMVectorSubtract(rootPosition, offsetPosition), undo);
++                        root.orientation = {XMVectorGetW(orientation),
++                                            XMVectorGetX(orientation),
++                                            XMVectorGetY(orientation),
++                                            XMVectorGetZ(orientation)};
++                        root.position = {XMVectorGetX(position), XMVectorGetY(position), XMVectorGetZ(position), 1.f};
++                    }
++
+                     vr::VRDriverInput()->UpdateSkeletonComponent(m_components[ComponentSkeleton],
+                                                                  vr::VRSkeletalMotionRange_WithController,
+                                                                  transforms,
+@@ -797,7 +820,36 @@ namespace {
          bool m_isActive = false;
          bool m_isYieldingToController = false;
  
