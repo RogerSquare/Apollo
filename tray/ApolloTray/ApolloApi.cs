@@ -54,6 +54,14 @@ public sealed record HostAnswer(bool Reachable, HostInfo? Info)
 /// Talks to the Apollo fork's config API on loopback, authenticated with the per-start token Apollo
 /// writes to %ProgramData%\ApolloFork\api.token (no web UI password needed).
 /// </summary>
+/// <summary>One thing asked of the PC about VR: start a game in it, or end the session.</summary>
+public sealed record VrOrder(bool Start, int AppId, string Device);
+
+/// <summary>What the host hands the tray about VR: what was asked, and the owner's settings.</summary>
+/// <param name="Kit">The folder the VR parts are in. Empty: not set.</param>
+/// <param name="Address">The address headsets are to connect to. Empty: the tray chooses.</param>
+public sealed record VrOrders(IReadOnlyList<VrOrder> Asked, string Kit, string Address);
+
 public sealed class ApolloApi : IDisposable
 {
     public const string WebUi = "https://localhost:47990";
@@ -239,6 +247,60 @@ public sealed class ApolloApi : IDisposable
         only = vr.Where(g => g.Value == VrKind.Only).Select(g => g.Key).OrderBy(id => id).ToArray(),
         supported = vr.Where(g => g.Value == VrKind.Supported).Select(g => g.Key).OrderBy(id => id).ToArray(),
     };
+
+    /// <summary>
+    /// Tells the host where the VR session is and what this PC has for VR, and takes back what
+    /// has been asked of it since last time (start a game, end the session) and the owner's VR
+    /// settings. Null when the host cannot be reached or is one from before it knew about VR.
+    /// </summary>
+    public async Task<VrOrders?> SyncVrAsync(VrStatus status, IReadOnlyList<string> missing, bool steamVr, IReadOnlyList<VrAddress> addresses)
+    {
+        try
+        {
+            using var doc = await SendAsync(HttpMethod.Post, "api/vr/sync", JsonSerializer.Serialize(new
+            {
+                state = new
+                {
+                    stage = status.Stage.ToString().ToLowerInvariant(),
+                    appid = status.AppId,
+                    ip = status.Ip ?? "",
+                    port = status.Port,
+                    headset = status.Headset,
+                    game = status.Game,
+                    pairing = status.Pairing,
+                    message = status.Message ?? "",
+                },
+                pc = new
+                {
+                    missing,
+                    steamvr = steamVr,
+                    addresses = addresses.Select(a => new { ip = a.Ip, adapter = a.Adapter, gateway = a.Gateway }).ToArray(),
+                },
+            }));
+            if (doc == null || !doc.RootElement.TryGetProperty("status", out var ok) || ok.ValueKind != JsonValueKind.True) return null;
+            var root = doc.RootElement;
+            var asked = new List<VrOrder>();
+            if (root.TryGetProperty("requests", out var requests) && requests.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var request in requests.EnumerateArray())
+                {
+                    if (request.ValueKind != JsonValueKind.Object) continue;
+                    var action = request.TryGetProperty("action", out var a) ? a.GetString() : null;
+                    var appId = request.TryGetProperty("appid", out var id) && id.ValueKind == JsonValueKind.Number ? id.GetInt32() : 0;
+                    var device = request.TryGetProperty("device", out var d) ? d.GetString() : null;
+                    if (action is "start" or "stop") asked.Add(new VrOrder(action == "start", appId, device ?? ""));
+                }
+            }
+            string Setting(string name) =>
+                root.TryGetProperty("settings", out var settings) && settings.ValueKind == JsonValueKind.Object
+                && settings.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() ?? "" : "";
+            return new VrOrders(asked, Setting("kit"), Setting("address"));
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or JsonException or InvalidOperationException)
+        {
+            return null;
+        }
+    }
 
     /// <summary>The installs streaming devices have asked for since last asked. Each is handed out once.</summary>
     public async Task<IReadOnlyList<int>> TakeInstallRequestsAsync()
