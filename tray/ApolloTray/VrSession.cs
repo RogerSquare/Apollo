@@ -171,6 +171,7 @@ public sealed class VrSession : IDisposable
     Process? _gameWatch;
     volatile IReadOnlyDictionary<string, double> _stats = new Dictionary<string, double>();
     double? _gpu, _encoder, _ping, _fps, _frameMs;
+    bool _pingSaid;
     DateTime _gameNumbersAt = DateTime.MinValue;
 
     /// <summary>
@@ -250,6 +251,7 @@ public sealed class VrSession : IDisposable
             if (Running && now.AppId == appId && now.Stage != VrStage.Ending) return;
             if (Running) await EndLockedAsync(null);
             _headsetAddress = string.IsNullOrWhiteSpace(headset) ? null : headset;
+            _pingSaid = false;
             await Task.Run(() => Begin(appId, kit, address));
         }
         finally { _busy.Release(); }
@@ -455,6 +457,12 @@ public sealed class VrSession : IDisposable
                 var answer = await ping.SendPingAsync(_headsetAddress, 400);
                 // Whole milliseconds are all Windows gives: 0 is "under one".
                 _ping = answer.Status == IPStatus.Success ? Math.Max(answer.RoundtripTime, 0.5) : null;
+                // Said once a session: whether this headset answers at all decides whether the number can be shown.
+                if (!_pingSaid)
+                {
+                    _pingSaid = true;
+                    Log.Info(_ping != null ? $"VR: the headset at {_headsetAddress} answers pings ({_ping:0.#} ms)" : $"VR: the headset at {_headsetAddress} does not answer pings ({answer.Status})");
+                }
             }
             catch (Exception ex) when (ex is PingException or InvalidOperationException or SocketException or ArgumentException)
             {

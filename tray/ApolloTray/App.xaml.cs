@@ -518,7 +518,8 @@ public partial class App : Application
             var order = orders.Asked[^1];
             if (order.Start)
             {
-                Log.Info($"VR: {(order.Device.Length > 0 ? order.Device : "a device")} asked for game {order.AppId} in VR");
+                Log.Info($"VR: {(order.Device.Length > 0 ? order.Device : "a device")} asked for game {order.AppId} in VR"
+                    + (order.Address.Length > 0 ? $" from {order.Address}" : ""));
                 _ = _vr.StartAsync(order.AppId, new VrKit(orders.Kit), orders.Address, order.Address);
             }
             else
