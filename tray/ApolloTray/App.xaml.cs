@@ -37,6 +37,15 @@ public partial class App : Application
     string? _librarySent;
     bool _installing;
     bool _polling;
+    /// <summary>The VR session this PC runs for a headset, when it runs one.</summary>
+    readonly VrSession _vr = new();
+    DispatcherTimer _vrTimer = null!;
+    bool _vrSyncing;
+    /// <summary>The folder the host says the VR parts are in, and whether they all are.</summary>
+    string _vrKitFolder = "";
+    bool _vrKitWhole;
+    DateTime _vrKitLooked = DateTime.MinValue;
+    VrPairWindow? _vrPair;
 
     const string ShowEvent = @"Local\" + Brand.Token + ".Show";
     const string MenuEvent = @"Local\" + Brand.Token + ".Menu";
@@ -146,6 +155,11 @@ public partial class App : Application
         }, Dispatcher);
         UpdateTray();
         _ = PollAsync();
+
+        // VR: put SteamVR back if a session was cut short, then listen for what headsets ask.
+        _ = Task.Run(_vr.Recover);
+        _vr.PairingPicture += picture => Dispatcher.BeginInvoke(() => ShowVrPairing(picture));
+        _vrTimer = new DispatcherTimer(TimeSpan.FromSeconds(1), DispatcherPriority.Background, (_, _) => _ = SyncVrAsync(), Dispatcher);
 
         // A Windows account that has not had the tray before is walked through setting up. One
         // that has is not interrupted: the window is in the menu.
@@ -450,7 +464,7 @@ public partial class App : Application
         IReadOnlySet<long> favorites = steam == null ? new HashSet<long>() : SteamLibrary.Favorites(steam);
         var facts = new SteamFacts(steam != null, account != null, here.Count, hasKey, owned.Count, missing.Count);
         IReadOnlyDictionary<int, VrKind> vr = steam == null ? new Dictionary<int, VrKind>() : SteamVr.Among(VrCandidates(here, owned), steam);
-        var vrFacts = SteamVr.Facts(steam, here, vr);
+        var vrFacts = SteamVr.Facts(steam, here, vr, _vrKitWhole);
         var mark = $"{facts}|{fetched:o}|{missing.Count}|{string.Join(",", here.OrderBy(g => g.Source, StringComparer.Ordinal).Select(g => $"{g.Source}@{g.LastPlayed}"))}|{string.Join(",", favorites.OrderBy(f => f))}|{vrFacts}|{string.Join(",", vr.Select(g => $"{g.Key}:{g.Value}"))}";
         if (mark == _librarySent) return;
         if (await _api.SetLibraryAsync(missing, here, favorites, facts, vr, vrFacts))
@@ -460,6 +474,99 @@ public partial class App : Application
             // Not a line for every game played: the first time, and when the not-installed count is worth saying.
             if (first) Log.Info($"Steam library: gave the host {missing.Count} game(s) that are not installed here, when {here.Count(g => g.LastPlayed > 0)} installed one(s) were last played, {favorites.Count} favorite(s), and {vr.Count} VR game(s)");
         }
+    }
+
+    /// <summary>
+    /// Once a second: tell the host where the VR session is, and do what has been asked of this
+    /// PC since: start a game in VR for a headset, or end the session.
+    /// </summary>
+    async Task SyncVrAsync()
+    {
+        if (_vrSyncing || !_status.Reachable) return;
+        _vrSyncing = true;
+        try
+        {
+            // The parts are looked for now and then, not every second: they are files on a disk.
+            var kit = new VrKit(_vrKitFolder);
+            var looked = DateTime.UtcNow - _vrKitLooked > TimeSpan.FromSeconds(15);
+            var missing = looked || _vrMissing == null ? await Task.Run(kit.Missing) : _vrMissing;
+            if (looked) _vrKitLooked = DateTime.UtcNow;
+            _vrMissing = missing;
+            var whole = missing.Count == 0;
+            if (whole != _vrKitWhole)
+            {
+                _vrKitWhole = whole;
+                _librarySent = null;    // devices are told whether VR games can be started
+                Log.Info(whole ? $"VR: the parts are in {_vrKitFolder}; VR games can be started from a headset"
+                    : "VR: parts missing (" + string.Join(", ", missing) + ")" + (_vrKitFolder.Length > 0 ? $" in {_vrKitFolder}" : "; no folder is set"));
+            }
+
+            var steamVr = SteamLibrary.SteamPath() is string steam && SteamVr.Installed(steam);
+            if (looked || _steamVrOpenXr == null) _steamVrOpenXr = await Task.Run(SteamVrOpenXr);
+            var orders = await _api.SyncVrAsync(_vr.Status, missing, steamVr, VrAddress.All(), _vr.Stats, _steamVrOpenXr);
+            if (orders == null) return;
+            _vr.OpenXrSwitch = orders.OpenXrSwitch;
+            _vr.OpenXrReady = orders.OpenXrReady;
+            if (!orders.Kit.Equals(_vrKitFolder, StringComparison.OrdinalIgnoreCase))
+            {
+                _vrKitFolder = orders.Kit;
+                _vrMissing = null;
+                _vrKitLooked = DateTime.MinValue;
+            }
+            // Only the last thing asked counts: a start followed by a stop is a stop.
+            if (orders.Asked.Count == 0) return;
+            var order = orders.Asked[^1];
+            if (order.Start)
+            {
+                Log.Info($"VR: {(order.Device.Length > 0 ? order.Device : "a device")} asked for game {order.AppId} in VR");
+                _ = _vr.StartAsync(order.AppId, new VrKit(orders.Kit), orders.Address, order.Address);
+            }
+            else
+            {
+                Log.Info("VR: asked to end the session");
+                _ = _vr.EndAsync();
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Error("VR sync", ex);
+        }
+        finally
+        {
+            _vrSyncing = false;
+        }
+    }
+
+    IReadOnlyList<string>? _vrMissing;
+    string? _steamVrOpenXr;
+
+    /// <summary>SteamVR's own OpenXR runtime file, in the SteamVR this user's Steam runs. Empty when not found.</summary>
+    static string SteamVrOpenXr()
+    {
+        try
+        {
+            if (new VrSteamFiles().Runtime is string runtime)
+            {
+                var file = Path.Combine(runtime, "steamxr_win64.json");
+                if (File.Exists(file)) return file;
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException or InvalidOperationException) { }
+        return "";
+    }
+
+    /// <summary>Shows the picture a headset that has not met this PC looks at, or takes it away.</summary>
+    void ShowVrPairing(string? picture)
+    {
+        _vrPair?.Close();
+        _vrPair = null;
+        if (picture == null) return;
+        try
+        {
+            _vrPair = new VrPairWindow(picture);
+            _vrPair.Show();
+        }
+        catch (Exception ex) { Log.Error("VR: showing the pairing picture", ex); }
     }
 
     /// <summary>
@@ -609,6 +716,9 @@ public partial class App : Application
     {
         Log.Info("Quitting");
         _poll.Stop();
+        _vrTimer.Stop();
+        // A VR session does not outlive the tray: the game is closed and SteamVR put back.
+        _vr.Dispose();
         _touch.Shutdown();
         _tray.Dispose();
         _menu?.Dispose();

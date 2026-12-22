@@ -23,6 +23,7 @@
 #include "upnp.h"
 #include "uuid.h"
 #include "video.h"
+#include "vr_session.h"
 
 #ifdef _WIN32
   #include "platform/windows/misc.h"
@@ -393,6 +394,17 @@ int main(int argc, char *argv[]) {
   // FIXME: Temporary workaround: Simple-Web_server needs to be updated or replaced
   if (shutdown_event->peek()) {
     return lifetime::desired_exit_code;
+  }
+
+  {
+    // VR (fork): what was saved, and the file the SteamVR driver reads, which sits beside the
+    // local API's token where a program of the signed-in user can read it.
+    std::filesystem::path vr_hands;
+#ifdef _WIN32
+    const wchar_t *program_data = _wgetenv(L"ProgramData");
+    vr_hands = std::filesystem::path {program_data ? program_data : L"C:\\ProgramData"} / BRAND_DATA_DIR_W / L"vr-hands.txt";
+#endif
+    vr_session::init(platf::appdata() / (BRAND_FILE_STEM "-vr.json"), vr_hands);
   }
 
   std::thread httpThread {nvhttp::start};

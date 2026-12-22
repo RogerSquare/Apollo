@@ -25,7 +25,8 @@ public enum VrKind
 
 /// <summary>
 /// What a streaming device is told about VR on this PC: yes-or-no facts and a count.
-/// <paramref name="Ready"/> stays false until Pythia Host can run a VR session itself.
+/// <paramref name="Ready"/>: SteamVR, the card, its driver and the VR parts are all here, so a
+/// VR game can be started from a headset.
 /// </summary>
 /// <param name="SteamVr">SteamVR is installed.</param>
 /// <param name="Card">A graphics card of a generation NVIDIA's CloudXR runs on is present.</param>
@@ -226,11 +227,13 @@ public static class SteamVr
     }
 
     /// <summary>What devices are told about VR on this PC.</summary>
-    public static VrFacts Facts(string? steamPath, IEnumerable<SteamGame> installed, IReadOnlyDictionary<int, VrKind> vr)
+    /// <param name="kitWhole">The endpoint, the SteamVR driver and NVIDIA's CloudXR are in the folder the host is set to.</param>
+    public static VrFacts Facts(string? steamPath, IEnumerable<SteamGame> installed, IReadOnlyDictionary<int, VrKind> vr, bool kitWhole = false)
     {
         if (steamPath == null) return VrFacts.None with { Card = VrPc.Card != null, Driver = VrPc.DriverIsEnough };
         var games = installed.Count(g => g.Shortcut == null && vr.ContainsKey(g.AppId));
-        return new VrFacts(Installed(steamPath), VrPc.Card != null, VrPc.DriverIsEnough, Ready: false, games);
+        var steamVr = Installed(steamPath);
+        return new VrFacts(steamVr, VrPc.Card != null, VrPc.DriverIsEnough, Ready: steamVr && VrPc.Card != null && VrPc.DriverIsEnough && kitWhole, games);
     }
 }
 

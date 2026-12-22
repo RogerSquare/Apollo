@@ -1,0 +1,318 @@
+<!DOCTYPE html>
+<html lang="en" data-bs-theme="auto">
+
+<head>
+  <%- header %>
+  <style>
+    /* Not ".vr": that is Bootstrap's vertical rule, a quarter as opaque. */
+    .vr-page { display: flex; flex-direction: column; gap: 28px; }
+    .vr-hero { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
+    .vr-disc { width: 56px; height: 56px; border-radius: 50%; background: var(--fl-sel); display: flex; align-items: center; justify-content: center; flex: none; color: var(--fl-text-2); }
+    .vr-disc.live { color: var(--fl-accent); }
+    .row-icon { width: 20px; flex: none; color: var(--fl-text); }
+    /* Bootstrap makes inputs width:100%, which pushes them under their label; keep them on the right */
+    .vr-ctl { flex: 0 1 300px; width: 300px; min-width: 180px; }
+    .vr-state { font-size: 13px; color: var(--fl-text-2); white-space: nowrap; }
+    .vr-state.ok { color: var(--fl-text); }
+    .vr-state.bad { color: var(--bs-danger-text-emphasis, #c42b1c); }
+    .vr-edit { display: flex; flex-direction: column; gap: 12px; width: 100%; padding: 4px 0 8px 36px; box-sizing: border-box; }
+    .vr-numbers { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 12px; }
+    .vr-numbers label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--fl-text-2); margin: 0; }
+    .vr-numbers h4 { grid-column: 1 / -1; font-size: 12px; font-weight: 600; margin: 4px 0 0; text-transform: none; }
+  </style>
+</head>
+
+<body id="app" v-cloak>
+  <Navbar></Navbar>
+  <div id="content" class="container vr-page">
+    <h1 class="m-0">{{ $t('fork.nav_vr') }}</h1>
+
+    <div class="alert alert-danger m-0" v-if="error">{{ error }}</div>
+    <div class="alert alert-warning m-0" v-if="vr && state.stage === 'failed' && state.message">{{ state.message }}</div>
+
+    <!-- The session -->
+    <section class="fl-card" :aria-label="$t('fork.vr_session')" v-if="vr">
+      <div class="vr-hero">
+        <div class="vr-disc" :class="{ live: running }" aria-hidden="true">
+          <svg width="28" height="28" viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M5 9.5A2.5 2.5 0 0 1 7.5 7h13A2.5 2.5 0 0 1 23 9.5v7a2.5 2.5 0 0 1-2.5 2.5h-2.3a2 2 0 0 1-1.7-.9l-.8-1.2a2 2 0 0 0-3.4 0l-.8 1.2a2 2 0 0 1-1.7.9H7.500A2.5 2.5 0 0 1 5 16.5z"/><path d="M2.5 11v4M25.500 11v4"/></svg>
+        </div>
+        <div style="flex: 1 1 260px; min-width: 0;">
+          <div class="d-flex align-items-center gap-2 flex-wrap">
+            <span style="font-size: 20px; font-weight: 600;">{{ sessionTitle }}</span>
+            <span class="fl-pill" v-if="state.stage === 'playing'">{{ $t('fork.vr_playing') }}</span>
+          </div>
+          <div class="fl-muted" style="font-size: 13px; margin-top: 4px;">{{ sessionDetail }}</div>
+        </div>
+        <button type="button" class="btn btn-secondary" v-if="running" :disabled="busy" @click="endSession">{{ $t('fork.vr_end') }}</button>
+      </div>
+    </section>
+
+    <!-- This PC -->
+    <section class="fl-group mb-0" aria-labelledby="pc-h" v-if="vr">
+      <h2 id="pc-h">{{ $t('fork.this_pc') }}</h2>
+      <div class="fl-row">
+        <svg class="row-icon" width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><path d="M3 5.500A1.5 1.5 0 0 1 4.500 4h3l1.500 2h6.500A1.5 1.5 0 0 1 17 7.500v7A1.5 1.5 0 0 1 15.500 16h-11A1.5 1.5 0 0 1 3 14.500z"/></svg>
+        <div class="fl-row-text">
+          <label class="fl-row-title" for="kit">{{ $t('fork.vr_kit') }}</label>
+          <div class="fl-row-desc">{{ kitDesc }}</div>
+        </div>
+        <form class="d-flex gap-2 vr-ctl" @submit.prevent="saveKit">
+          <input id="kit" class="form-control" spellcheck="false" autocomplete="off" placeholder="D:\Pythia-VR" v-model="kit">
+          <button type="submit" class="btn btn-primary" :disabled="busy || kit.trim() === vr.settings.kit">{{ $t('_common.save') }}</button>
+        </form>
+      </div>
+      <div class="fl-row">
+        <svg class="row-icon" width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="M3 10h14M10 3c2.200 2 3.300 4.300 3.300 7s-1.100 5-3.300 7c-2.200-2-3.300-4.300-3.300-7S7.800 5 10 3z"/></svg>
+        <div class="fl-row-text">
+          <label class="fl-row-title" for="address">{{ $t('fork.vr_address') }}</label>
+          <div class="fl-row-desc">{{ $t('fork.vr_address_desc') }}</div>
+        </div>
+        <select id="address" class="form-select vr-ctl" :disabled="busy" v-model="address" @change="save({ address })">
+          <option value="">{{ automaticAddress }}</option>
+          <option v-for="a in addresses" :key="a.ip" :value="a.ip">{{ a.ip }} · {{ a.adapter }}</option>
+          <option v-if="address && !addresses.some(a => a.ip === address)" :value="address">{{ address }} · {{ $t('fork.vr_address_gone') }}</option>
+        </select>
+      </div>
+      <div class="fl-row">
+        <svg class="row-icon" width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><path d="m4 10.500 4 4 8-9"/></svg>
+        <div class="fl-row-text">
+          <div class="fl-row-title">{{ $t('fork.vr_ready') }}</div>
+          <div class="fl-row-desc">{{ readyDesc }}</div>
+        </div>
+        <span class="vr-state" :class="vr.cannot_start ? 'bad' : 'ok'">{{ vr.cannot_start ? $t('fork.vr_not_ready') : $t('fork.vr_is_ready') }}</span>
+      </div>
+      <div class="fl-row">
+        <svg class="row-icon" width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><path d="M4 7h9.500M11 4l3 3-3 3M16 13H6.500M9 10l-3 3 3 3"/></svg>
+        <div class="fl-row-text">
+          <label class="fl-row-title" for="openxr">{{ $t('fork.vr_openxr') }}</label>
+          <div class="fl-row-desc">{{ openxrDesc }}</div>
+        </div>
+        <div class="form-check form-switch m-0">
+          <input id="openxr" class="form-check-input" type="checkbox" role="switch" :disabled="busy" v-model="openxrSwitch" @change="save({ openxr_switch: openxrSwitch })">
+        </div>
+      </div>
+    </section>
+
+    <!-- Hands -->
+    <section class="fl-group mb-0" aria-labelledby="hands-h" v-if="vr">
+      <h2 id="hands-h">{{ $t('fork.vr_hands') }}</h2>
+      <div class="fl-row">
+        <svg class="row-icon" width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><path d="M6.500 10V4.800a1.200 1.200 0 0 1 2.400 0V9m0-.500V3.700a1.200 1.200 0 0 1 2.400 0V9m0-4.300a1.200 1.200 0 0 1 2.400 0V10m0-2.800a1.200 1.200 0 0 1 2.300 0v5.300A5.500 5.500 0 0 1 10.500 18h-.700a5 5 0 0 1-4-2l-3-4.200a1.200 1.200 0 0 1 1.900-1.500l1.800 1.900"/></svg>
+        <div class="fl-row-text">
+          <label class="fl-row-title" for="glove">{{ $t('fork.vr_glove') }}</label>
+          <div class="fl-row-desc">{{ $t('fork.vr_glove_desc') }}</div>
+        </div>
+        <select id="glove" class="form-select vr-ctl" :disabled="busy" v-model="glove" @change="save({ glove })">
+          <option value="grip">{{ $t('fork.vr_glove_grip') }}</option>
+          <option value="fingers">{{ $t('fork.vr_glove_fingers') }}</option>
+          <option value="hidden">{{ $t('fork.vr_glove_hidden') }}</option>
+        </select>
+      </div>
+      <div class="fl-row">
+        <svg class="row-icon" width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><circle cx="7" cy="10" r="3.500"/><circle cx="13" cy="10" r="3.500"/></svg>
+        <div class="fl-row-text">
+          <label class="fl-row-title" for="grip">{{ $t('fork.vr_grip') }}</label>
+          <div class="fl-row-desc">{{ $t('fork.vr_grip_desc') }}</div>
+        </div>
+        <select id="grip" class="form-select vr-ctl" :disabled="busy" v-model="grip" @change="save({ grip })">
+          <option value="middle">{{ $t('fork.vr_grip_middle') }}</option>
+          <option value="fist">{{ $t('fork.vr_grip_fist') }}</option>
+          <option value="none">{{ $t('fork.vr_grip_none') }}</option>
+        </select>
+      </div>
+    </section>
+
+    <!-- How each game's hands hold things -->
+    <section class="fl-group mb-0" aria-labelledby="holds-h" v-if="vr">
+      <h2 id="holds-h">{{ $t('fork.vr_holds') }}</h2>
+      <div class="fl-row" v-for="h in vr.holds" :key="h.key">
+        <svg class="row-icon" width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><path d="M3 8.500 12.500 7l3.500.500v3l-5 .500-1 4H7l.500-4H3z"/></svg>
+        <div class="fl-row-text">
+          <div class="fl-row-title d-flex align-items-center gap-2 flex-wrap">
+            <span>{{ holdName(h) }}</span>
+            <span class="fl-pill" v-if="running && vr.active === h.key">{{ $t('fork.vr_in_use') }}</span>
+          </div>
+          <div class="fl-row-desc">{{ holdSummary(h) }}</div>
+        </div>
+        <button type="button" class="btn btn-secondary" :aria-expanded="editing === h.key ? 'true' : 'false'" :disabled="busy" @click="edit(h)">{{ editing === h.key ? $t('_common.cancel') : $t('fork.vr_edit') }}</button>
+        <button type="button" class="btn btn-secondary" v-if="h.key !== 'default'" :disabled="busy" @click="removeHold(h)">{{ $t('fork.vr_remove') }}</button>
+        <form class="vr-edit" v-if="editing === h.key" @submit.prevent="saveHold">
+          <div class="vr-numbers">
+            <h4>{{ draft.own ? $t('fork.vr_right_hand') : $t('fork.vr_both_hands') }}</h4>
+            <label v-for="f in fields" :key="'r' + f.name">{{ $t('fork.vr_' + f.name) }} ({{ f.unit }})
+              <input class="form-control" type="number" :step="f.step" :min="-f.most" :max="f.most" v-model.number="draft.right[f.name]">
+            </label>
+          </div>
+          <div class="form-check m-0">
+            <input class="form-check-input" type="checkbox" id="own-left" v-model="draft.own" @change="ownChanged">
+            <label class="form-check-label" for="own-left">{{ $t('fork.vr_left_own') }}</label>
+          </div>
+          <div class="vr-numbers" v-if="draft.own">
+            <h4>{{ $t('fork.vr_left_hand') }}</h4>
+            <label v-for="f in fields" :key="'l' + f.name">{{ $t('fork.vr_' + f.name) }} ({{ f.unit }})
+              <input class="form-control" type="number" :step="f.step" :min="-f.most" :max="f.most" v-model.number="draft.left[f.name]">
+            </label>
+          </div>
+          <div class="d-flex gap-2 flex-wrap">
+            <button type="submit" class="btn btn-primary" :disabled="busy">{{ $t('_common.save') }}</button>
+            <button type="button" class="btn btn-secondary" :disabled="busy" @click="zeroDraft">{{ $t('fork.vr_reset') }}</button>
+          </div>
+        </form>
+      </div>
+      <div class="fl-caption mt-2">{{ $t('fork.vr_holds_hint') }}</div>
+    </section>
+  </div>
+</body>
+
+<script type="module">
+  import { createApp } from 'vue'
+  import { initApp } from './init'
+  import Navbar from './Navbar.vue'
+  import { getVr, setVr, setVrHold, endVr } from './fork_api'
+
+  // Shown in degrees and centimetres; kept in degrees and metres.
+  const FIELDS = [
+    { name: 'pitch', unit: '°', step: 0.5, most: 89, scale: 1 },
+    { name: 'yaw', unit: '°', step: 0.5, most: 180, scale: 1 },
+    { name: 'roll', unit: '°', step: 0.5, most: 180, scale: 1 },
+    { name: 'x', unit: 'cm', step: 0.1, most: 15, scale: 100 },
+    { name: 'y', unit: 'cm', step: 0.1, most: 15, scale: 100 },
+    { name: 'z', unit: 'cm', step: 0.1, most: 15, scale: 100 },
+  ]
+  const shown = (hold) => Object.fromEntries(FIELDS.map((f) => [f.name, Math.round((hold?.[f.name] || 0) * f.scale * 100) / 100]))
+  const kept = (hold) => Object.fromEntries(FIELDS.map((f) => [f.name, (Number(hold[f.name]) || 0) / f.scale]))
+
+  const app = createApp({
+    components: { Navbar },
+    data() {
+      return {
+        vr: null, error: '', busy: false,
+        kit: '', address: '', glove: 'grip', grip: 'middle', openxrSwitch: false,
+        editing: null, draft: null, fields: FIELDS,
+      }
+    },
+    computed: {
+      state() { return this.vr.state },
+      running() { return !!this.vr && !['idle', 'failed'].includes(this.state.stage) },
+      addresses() { return this.vr.pc.addresses || [] },
+      automaticAddress() {
+        const first = this.addresses[0]
+        return first ? this.$t('fork.vr_address_auto_is', { ip: first.ip }) : this.$t('fork.vr_address_auto')
+      },
+      game() { return this.state.name || (this.state.appid ? this.$t('fork.vr_app', { id: this.state.appid }) : '') },
+      sessionTitle() {
+        if (!this.running) return this.$t('fork.vr_no_session')
+        return this.$t('fork.vr_game_in_vr', { game: this.game })
+      },
+      sessionDetail() {
+        const s = this.state
+        if (!this.vr.companion) return this.$t('fork.vr_no_tray')
+        if (!this.running) return this.vr.cannot_start || this.$t('fork.vr_idle_desc')
+        if (s.pairing) return this.$t('fork.vr_stage_pairing')
+        const where = s.ip ? `${s.ip}:${s.port}` : ''
+        return this.$t('fork.vr_stage_' + s.stage, { where })
+      },
+      kitDesc() {
+        const missing = this.vr.pc.missing
+        if (!this.vr.settings.kit) return this.$t('fork.vr_kit_unset')
+        if (!this.vr.companion || !missing) return this.$t('fork.vr_kit_desc')
+        if (!missing.length) return this.$t('fork.vr_kit_whole')
+        return this.$t('fork.vr_kit_missing', { parts: missing.map((m) => this.$t('fork.vr_part_' + m)).join(', ') })
+      },
+      readyDesc() {
+        if (this.vr.cannot_start) return this.vr.cannot_start
+        return this.$t('fork.vr_ready_desc')
+      },
+      openxrDesc() {
+        const x = this.vr.openxr || {}
+        const name = x.name || this.$t('fork.vr_openxr_none')
+        if (x.held) return this.$t('fork.vr_openxr_held', { before: x.before || this.$t('fork.vr_openxr_none') })
+        return this.$t(this.vr.settings.openxr_switch ? 'fork.vr_openxr_on' : 'fork.vr_openxr_off', { name })
+      },
+    },
+    async created() {
+      await this.refresh(true)
+      this.timer = setInterval(() => this.refresh(false), 2000)
+    },
+    unmounted() {
+      clearInterval(this.timer)
+    },
+    methods: {
+      take(vr, all) {
+        this.vr = vr
+        // What is being typed or chosen is not overwritten by the page keeping itself fresh.
+        if (all) {
+          this.kit = vr.settings.kit
+          this.address = vr.settings.address
+          this.glove = vr.settings.glove
+          this.grip = vr.settings.grip
+          this.openxrSwitch = !!vr.settings.openxr_switch
+        }
+      },
+      async refresh(all) {
+        try {
+          this.take(await getVr(), all)
+          this.error = ''
+        } catch (e) {
+          this.error = this.$t('fork.vr_unreachable')
+        }
+      },
+      async run(what) {
+        this.busy = true
+        try {
+          this.take(await what(), true)
+          this.error = ''
+          return true
+        } catch (e) {
+          this.error = String(e.message || e)
+          return false
+        } finally {
+          this.busy = false
+        }
+      },
+      save(change) { return this.run(() => setVr(change)) },
+      saveKit() { return this.save({ kit: this.kit.trim() }) },
+      async endSession() {
+        this.busy = true
+        try { await endVr() } catch (e) { this.error = String(e.message || e) }
+        this.busy = false
+        this.refresh(false)
+      },
+      holdName(h) {
+        if (h.key === 'default') return this.$t('fork.vr_hold_default')
+        return h.name || this.$t('fork.vr_app', { id: h.key })
+      },
+      holdSummary(h) {
+        const say = (hold) => {
+          const v = shown(hold)
+          const parts = FIELDS.filter((f) => v[f.name] !== 0).map((f) => `${this.$t('fork.vr_' + f.name)} ${v[f.name]} ${f.unit}`.replace(' °', '°'))
+          return parts.length ? parts.join(', ') : this.$t('fork.vr_hold_unchanged')
+        }
+        if (!h.left) return say(h.right)
+        return `${this.$t('fork.vr_right_hand')}: ${say(h.right)} · ${this.$t('fork.vr_left_hand')}: ${say(h.left)}`
+      },
+      edit(h) {
+        if (this.editing === h.key) { this.editing = null; return }
+        this.editing = h.key
+        this.draft = { key: h.key, own: !!h.left, right: shown(h.right), left: shown(h.left || h.right) }
+      },
+      ownChanged() {
+        // The left hand starts from the right's numbers, which is what it had while it followed.
+        if (this.draft.own) this.draft.left = { ...this.draft.right }
+      },
+      zeroDraft() {
+        this.draft.right = shown({})
+        this.draft.left = shown({})
+      },
+      async saveHold() {
+        const d = this.draft
+        if (await this.run(() => setVrHold({ key: d.key, right: kept(d.right), left: d.own ? kept(d.left) : null }))) this.editing = null
+      },
+      removeHold(h) {
+        if (this.editing === h.key) this.editing = null
+        return this.run(() => setVrHold({ key: h.key, remove: true }))
+      },
+    },
+  })
+  initApp(app)
+</script>

@@ -92,6 +92,82 @@ public static class SteamVrSelfTest
         Check("driver: 32.0.15.7342 is 573.42", VrPc.NvidiaVersion("32.0.15.7342") == new Version(573, 42));
         Check("driver: too short to read", VrPc.NvidiaVersion("1.2") == null);
 
+        // SteamVR's files for a session: copied, changed, put back as they were
+        var steam = Path.Combine(Path.GetTempPath(), "pythia-vr-files-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var config = Path.Combine(steam, "config");
+            Directory.CreateDirectory(config);
+            var pathsFile = Path.Combine(steam, "openvrpaths.vrpath");
+            string Json(string path) => path.Replace("\\", "\\\\");
+            var pathsBefore = "{\n\t\"config\" : [ \"" + Json(config) + "\" ],\n\t\"external_drivers\" : [ \"C:\\\\Other VR\\\\driver\" ],\n\t\"jsonid\" : \"vrpathreg\",\n\t\"runtime\" : [ \"C:\\\\SteamVR\" ],\n\t\"version\" : 1\n}\n";
+            var settingsBefore = "{ \"steamvr\" : { \"lastVersionNotice\" : \"2.9\" } }";
+            var roomBefore = "{\"jsonid\":\"chaperone_info\",\"universes\":[{\"universeID\":\"2\",\"play_area\":[3,2]}],\"version\":5}";
+            File.WriteAllText(pathsFile, pathsBefore);
+            File.WriteAllText(Path.Combine(config, "steamvr.vrsettings"), settingsBefore);
+            File.WriteAllText(Path.Combine(config, "chaperone_info.vrchap"), roomBefore);
+            var files = new VrSteamFiles(pathsFile, Path.Combine(steam, "keep"));
+
+            Check("files: SteamVR is known, with the other software's driver", files.Known && files.ExtraDrivers().SequenceEqual(new[] { @"C:\Other VR\driver" }) && files.Runtime == @"C:\SteamVR");
+            Check("files: nothing to put back before a copy", !files.HasCopy && files.PutBack().Count == 0);
+            files.TakeCopy();
+            files.UseOnly(@"D:\Kit\driver\");
+            files.SetRoom();
+            File.WriteAllText(Path.Combine(config, "steamvr.vrsettings"), "{ \"written\" : \"by SteamVR while ours ran\" }");
+            Check("files: ours is the only extra driver", files.ExtraDrivers().SequenceEqual(new[] { @"D:\Kit\driver" }));
+            var room = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(Path.Combine(config, "chaperone_info.vrchap")))!["universes"]!.AsArray();
+            Check("files: our room is added beside the other one", room.Count == 2 && room[0]!["universeID"]!.GetValue<string>() == "2"
+                && room[1]!["universeID"]!.GetValue<string>() == VrSteamFiles.Universe && room[1]!["collision_bounds"]!.AsArray().Count == 4);
+            files.SetRoom();
+            Check("files: a room that is there is left alone", System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(Path.Combine(config, "chaperone_info.vrchap")))!["universes"]!.AsArray().Count == 2);
+            // A second copy must not take the changed files as the ones to go back to.
+            files.TakeCopy();
+            Check("files: put back, nothing wrong", files.HasCopy && files.PutBack().Count == 0 && !files.HasCopy);
+            Check("files: byte for byte as before", File.ReadAllText(pathsFile) == pathsBefore
+                && File.ReadAllText(Path.Combine(config, "steamvr.vrsettings")) == settingsBefore
+                && File.ReadAllText(Path.Combine(config, "chaperone_info.vrchap")) == roomBefore);
+
+            // A PC whose SteamVR never wrote a room: ours is made for the session and removed after it.
+            File.Delete(Path.Combine(config, "chaperone_info.vrchap"));
+            files.TakeCopy();
+            files.SetRoom();
+            Check("files: a room is made where there was none", File.Exists(Path.Combine(config, "chaperone_info.vrchap")));
+            Check("files: and removed again", files.PutBack().Count == 0 && !File.Exists(Path.Combine(config, "chaperone_info.vrchap")));
+
+            Check("files: SteamVR never started", !new VrSteamFiles(Path.Combine(steam, "absent.vrpath"), Path.Combine(steam, "keep2")).Known);
+            Check("files: SteamVR's programs are known by name", VrSteamFiles.IsOpen(new[] { "explorer.exe", "VRServer.exe" }) && !VrSteamFiles.IsOpen(new[] { "steam.exe", "vrchat.exe" }));
+
+            // The kit
+            var kit = new VrKit(Path.Combine(steam, "kit"));
+            Check("kit: an empty folder has nothing", kit.Missing().SequenceEqual(new[] { "endpoint", "cloudxr", "driver" }) && !kit.Whole);
+            Check("kit: no folder set", new VrKit("").Missing().Count == 3);
+            foreach (var part in new[] { @"endpoint\PythiaVrEndpoint.exe", @"endpoint\NvStreamManagerClient.dll", @"endpoint\Server\NvStreamManager.exe", @"driver\driver.vrdrivermanifest" })
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(Path.Combine(kit.Folder, part))!);
+                File.WriteAllText(Path.Combine(kit.Folder, part), "");
+            }
+            Check("kit: the driver's own file is still wanted", kit.Missing().SequenceEqual(new[] { "driver" }));
+            Directory.CreateDirectory(Path.Combine(kit.Driver, "bin", "win64"));
+            File.WriteAllText(Path.Combine(kit.Driver, "bin", "win64", "driver_cloudxr.dll"), "");
+            Check("kit: whole", kit.Whole);
+        }
+        finally
+        {
+            try { if (Directory.Exists(steam)) Directory.Delete(steam, true); } catch (IOException) { }
+        }
+
+        // The address a headset is sent to
+        var addresses = new[] { new VrAddress("10.0.0.250", "Wi-Fi", true), new VrAddress("172.24.80.1", "vEthernet", false) };
+        Check("address: the one asked for, while the PC has it", VrAddress.Choose("172.24.80.1", addresses) == "172.24.80.1");
+        Check("address: one the PC no longer has falls back to the likeliest", VrAddress.Choose("192.168.1.9", addresses) == "10.0.0.250");
+        Check("address: none asked for", VrAddress.Choose("", addresses) == "10.0.0.250" && VrAddress.Choose(null, addresses) == "10.0.0.250");
+        Check("address: a PC with none", VrAddress.Choose("10.0.0.250", Array.Empty<VrAddress>()) == null);
+        Check("address: this PC's own never include a link-local one", VrAddress.All().All(a => !a.Ip.StartsWith("169.254.")));
+
+        // What devices are told about readiness
+        var facts = SteamVr.Facts(null, Array.Empty<SteamGame>(), new Dictionary<int, VrKind>(), kitWhole: true);
+        Check("ready: never without Steam", !facts.Ready);
+
         lines.Add(failed == 0 ? "all passed" : $"{failed} failed");
         File.WriteAllLines(file, lines);
         return failed;

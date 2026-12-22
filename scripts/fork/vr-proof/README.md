@@ -1,0 +1,119 @@
+# VR proof run
+
+One SteamVR game from this PC in the headset, through Apple's Foveated Streaming and NVIDIA
+CloudXR, before anything is built on that route (`feat-playhouse-vr-proof-001`). These scripts are
+for that test only. They are not how Pythia Host will do it.
+
+Everything lives in one folder, `D:\Pythia-VR` by default. Nothing is installed.
+
+| Script | What it does | Changes on the PC |
+| --- | --- | --- |
+| `build.ps1` | Fetches Apple's sample and builds its Windows endpoint | Files in `D:\Pythia-VR` |
+| `build.ps1 -AcceptNvidiaLicense` | Also downloads NVIDIA's runtime and Stream Manager and builds the SteamVR driver. The switch says the PC's owner has accepted NVIDIA's CloudXR licence | Files in `D:\Pythia-VR` |
+| `firewall.ps1 add` / `remove` | Lets the three programs be reached from the local subnet, and takes that away | Six rules named "Pythia VR test: ..."; one administrator prompt each way |
+| `host.ps1 stop` / `start` | Stops and starts the Pythia Host service. Not needed for a test: CloudXR listens on TCP 48322, not on Pythia Host's 48010. Kept for the case that the two ever do clash | The service; one administrator prompt each way |
+| `steamvr.ps1 snapshot` | Copies SteamVR's two files, once | Files in `D:\Pythia-VR\steamvr-before` |
+| `steamvr.ps1 use-cloudxr` | Makes our driver the only extra driver SteamVR loads | `openvrpaths.vrpath`, through Valve's `vrpathreg` |
+| `steamvr.ps1 restore` | Puts SteamVR's two files back byte for byte, checked by SHA-256 | Back as before |
+| `steamvr.ps1 status` | Says where things stand | None |
+
+## A test, in order
+
+1. Close SteamVR. The scripts refuse to run while it is open.
+2. `firewall.ps1 add`, then `steamvr.ps1 snapshot` (first time only), then `steamvr.ps1 use-cloudxr`.
+3. Start `D:\Pythia-VR\endpoint\FoveatedStreamingSample.exe` and press Start. The bundle ID is
+   filled in. Its "Fix" button is switched off on purpose: it would change the OpenXR runtime for
+   the whole PC.
+4. On the headset: Pythia, Stream quality, VR test, Connect. The first time, look at the code on
+   the PC's screen.
+5. Start the game from Steam. It has to be one that talks to SteamVR directly (OpenVR), such as
+   Space Pirate Trainer. A game that uses OpenXR, such as Beat Saber, goes to the system's OpenXR
+   runtime and never reaches this driver.
+6. Afterwards: quit the game, close SteamVR, Disconnect in the endpoint and close it, then
+   `steamvr.ps1 restore` and `firewall.ps1 remove`.
+
+## What the first run found (2026-12-21)
+
+Space Pirate Trainer ran in a Vision Pro through this chain, at 90 frames a second with frames
+encoded in about 2.5 ms, eye-tracked foveation on, played with bare hands. Three things had to be
+dealt with, and `build.ps1` now does all three:
+
+- The driver guesses the refresh rate from frame timing and told SteamVR a new rate 105 times in
+  three minutes, which showed as stutter. `driver-pythia.patch` makes it hold one rate
+  (`fixed_refresh_rate`, 90).
+- Bare-hand input only comes through the driver's own hand tracking, which ships off. With it on,
+  CloudXR's second copy of each hand (a "hand interaction" controller) kept taking the hand over.
+  The patch adds `prefer_hands`: a tracked hand stays in control. A hand out of the cameras' view
+  still drops out.
+- SteamVR opens Room Setup for a headset it has not seen, which pushes the game out. Close Room
+  Setup and start the game again. The floor height is then a guess.
+
+Do not start a game from Pythia's library during a test: that is the flat streaming path.
+
+## Where a bare hand holds things
+
+A game that has no bindings for bare hands (most of them) is told by SteamVR that each hand is an
+Oculus Touch controller, and draws its gun and its glove where a Touch would put them. The driver
+gives SteamVR the wrist, and a wrist is not where a Touch's tracked point sits: the gun came out a
+quarter turn off, at the wrist, pointing about 40 degrees low. `driver-pythia.patch` adds:
+
+- `hand_pose_like` 2 (in our copy's settings): the tracked point is placed exactly as SteamVR's own
+  pose of a hand on a Touch has it. `build.ps1` reads that pose (seven numbers, `touch_wrist_...`)
+  from the SteamVR on this PC, so Valve's figures are not kept in this repo. 1 is the same from an
+  estimate, used when the pose file is not there (it was 14 degrees and 3 cm off SteamVR's own).
+- `hand_skeleton`: the hand the game draws from the finger skeleton. 1 (ours): a hand holding the
+  controller, SteamVR's own pose of a hand on a Touch with the index finger pulling the trigger as
+  the wearer pinches (`touch_hand_pose`, `touch_hand_trigger`: 31 bones each, read by `build.ps1`
+  from the same file). It is given exactly as a Touch's driver gives it, root bone at rest, so the
+  glove holds the game's gun as the game's makers saw it. 0: the wearer's own fingers, with the wrist
+  where that pose has it. 2: out of sight. Space Pirate Trainer takes the glove's place and turn
+  from the wrist bone and nothing from the root bone: with a turn kept in the root bone its glove
+  lay backwards on a gun that was itself in the right place.
+- `hand_pose_pitch`, `_yaw`, `_roll` (degrees) and `hand_pose_x`, `_y`, `_z` (metres): the wearer's
+  adjustment on top, about the middle of the controller's grip. The right hand's; the left hand
+  uses them mirrored until it has its own (`hand_pose_left_...`). Read again every few frames, so
+  the held thing follows a drag in Pythia's adjust window.
+- Gestures. Upstream gives a game one input from a bare hand, the index finger's pinch (a Touch's
+  trigger). Added: the middle, ring and little finger against the thumb (`/input/middle_pinch`,
+  `ring_pinch`, `pinky_pinch`), where only the finger nearest the thumb counts, so a closed hand
+  does not press everything; and a grip, which nothing else supplies from a bare hand
+  (`hand_grip_gesture`: 1 the middle finger's pinch, 2 a closed fist, 0 nothing). SteamVR's own
+  mapping for a tracked hand hands a Touch game the grip and, as its B or Y button, the little
+  finger's pinch. It has no place for a thumbstick or for A and X.
+- `hand_profile` 1: the hand goes by a controller profile of our own (`hand-profile\`: the profile
+  and its mapping onto a Touch, an Index controller and the generic one) with a thumbstick, which
+  SteamLink's hand profile has no place for. `build.ps1` puts them beside the driver's other
+  profiles and makes the two binding files a profile needs (SteamVR's own menus, old games) from
+  SteamVR's own for a tracked hand. 0 or unset: SteamLink's profile, as upstream. Read when SteamVR
+  starts.
+- The thumbstick, two ways. A pad on the back of the hand: the other hand's index fingertip, laid
+  on the back of this hand (within 2 cm of the skin, 6 cm of its middle), takes hold of the stick
+  where it touches; dragging from there pushes it (0.6 cm to leave the middle, 3 cm all the way,
+  directions as the wearer sees the back of the hand), lifting lets go, a short touch with no drag
+  clicks. Pythia draws the pad on the hands. Or in the air: hold the ring finger against the thumb
+  and move the hand (1.2 cm, 6 cm). The owner found the second "really hard to trigger and
+  navigate" and proposed the first; while the pad is held it has the stick.
+- `hand_inputs_paused_until`: until that time (seconds since 1970) the hands give the game no
+  trigger, grip or menu. Pythia's adjust window keeps moving it on while it is open, so the pinches
+  that work the window are not shots; it runs out by itself if the headset goes away.
+
+`hands.py` shows and changes the numbers while SteamVR runs (`hands.py set pitch 10`). It needs the
+OpenVR bindings for Python (`pip install --target <folder> openvr`, then `PYTHONPATH=<folder>`).
+
+`test-receiver.py` is the small program the headset's VR test screen talks to on TCP 47995: it
+keeps Pythia's test readings in files beside itself, and its second door (`/pythia-hands`) takes
+both hands' numbers and the pause from the adjust window and hands them to the driver, within
+limits, keeping its line to SteamVR open for ten seconds so a drag's many changes are quick. It
+never starts SteamVR. Plain text over the home network, no sign-in: for the owner's tests only,
+not for Pythia Host. It needs the same OpenVR bindings.
+
+## What comes from where
+
+- Apple's endpoint: github.com/apple/StreamingSession (MIT), commit pinned in `build.ps1`. Built
+  from an unchanged copy with `Endpoint.csproj`; the copy gets our bundle ID as its default and
+  the "Fix" button switched off.
+- The SteamVR driver: github.com/mbucchia/OpenVR-CloudXR (MIT). Its source pulls in NVIDIA's
+  CloudXR SDK as a submodule.
+- NVIDIA's runtime and Stream Manager: NVIDIA's NGC, under the NVIDIA CloudXR Software License
+  Agreement. Not redistributed by this repository.
+- `steamvr.ps1` follows the approach of github.com/jbeanexAI/avp-cloudxr (MIT).

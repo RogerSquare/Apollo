@@ -1,0 +1,997 @@
+diff --git a/driver_cloudxr/HandDriver.cpp b/driver_cloudxr/HandDriver.cpp
+index 7d16c66..c1d93ff 100644
+--- a/driver_cloudxr/HandDriver.cpp
++++ b/driver_cloudxr/HandDriver.cpp
+@@ -21,6 +21,13 @@
+ // SOFTWARE.
+ 
+ #include "pch.h"
++#include <cstdlib>
++#include <ctime>
++#include <fstream>
++#include <initializer_list>
++#include <map>
++#include <string>
++#include <vector>
+ 
+ #include "HandDriver.h"
+ #include "Tracing.h"
+@@ -72,6 +79,15 @@ namespace {
+         ComponentIndexPinch,
+         ComponentGrip,
+         ComponentMenu,
++        // Pythia: the other three fingers against the thumb.
++        ComponentMiddlePinch,
++        ComponentRingPinch,
++        ComponentPinkyPinch,
++        // Pythia: the thumbstick of our own profile.
++        ComponentStickX,
++        ComponentStickY,
++        ComponentStickClick,
++        ComponentStickTouch,
+ 
+         ComponentCount,
+     };
+@@ -122,8 +138,18 @@ namespace {
+             vr::VRProperties()->SetStringProperty(container, vr::Prop_TrackingSystemName_String, "vrlink");
+ 
+             vr::VRProperties()->SetStringProperty(container, vr::Prop_ManufacturerName_String, "Hand Tracking");
+-            vr::VRProperties()->SetStringProperty(
+-                container, vr::Prop_ControllerType_String, "svl_hand_interaction_augmented");
++            // Pythia: SteamLink's hand profile, as upstream, or one of our own ("hand_profile" 1). SteamLink's
++            // has no thumbstick, and its mapping onto other controllers is Valve's to decide; ours adds a
++            // thumbstick and maps it (pythia_hand_profile.json and pythia_hand_remapping.json, which the
++            // build puts beside this driver's other profiles). Read once: a profile cannot change later.
++            {
++                vr::EVRSettingsError error = vr::VRSettingsError_None;
++                const int32_t profile = vr::VRSettings()->GetInt32("driver_cloudxr", "hand_profile", &error);
++                m_ownProfile = error == vr::VRSettingsError_None && profile == 1;
++            }
++            vr::VRProperties()->SetStringProperty(container,
++                                                  vr::Prop_ControllerType_String,
++                                                  m_ownProfile ? "pythia_hand" : "svl_hand_interaction_augmented");
+             vr::VRProperties()->SetStringProperty(container,
+                                                   vr::Prop_ModelNumber_String,
+                                                   isLeft ? "VRLink Hand Tracker (Left Hand)"
+@@ -131,7 +157,9 @@ namespace {
+             vr::VRProperties()->SetStringProperty(container, vr::Prop_SerialNumber_String, GetSerialNumber());
+             vr::VRProperties()->SetStringProperty(container,
+                                                   vr::Prop_InputProfilePath_String,
+-                                                  "{vrlink}/input/svl_hand_interaction_augmented_input_profile.json");
++                                                  m_ownProfile
++                                                      ? "{cloudxr}/input/pythia_hand_profile.json"
++                                                      : "{vrlink}/input/svl_hand_interaction_augmented_input_profile.json");
+             vr::VRProperties()->SetBoolProperty(container, vr::Prop_DeviceHasNoIMU_Bool, true);
+ 
+             vr::VRProperties()->SetStringProperty(
+@@ -169,6 +197,39 @@ namespace {
+                 vr::VRDriverInput()->CreateBooleanComponent(
+                     container, "/input/system/click", &m_components[ComponentMenu]);
+             }
++            // Pythia: SteamVR's hand profile has a place for each of these. A game that is told the hand is
++            // a Touch controller gets the little finger's pinch as its B or Y button.
++            vr::VRDriverInput()->CreateScalarComponent(container,
++                                                       "/input/middle_pinch/value",
++                                                       &m_components[ComponentMiddlePinch],
++                                                       vr::VRScalarType_Absolute,
++                                                       vr::VRScalarUnits_NormalizedOneSided);
++            vr::VRDriverInput()->CreateScalarComponent(container,
++                                                       "/input/ring_pinch/value",
++                                                       &m_components[ComponentRingPinch],
++                                                       vr::VRScalarType_Absolute,
++                                                       vr::VRScalarUnits_NormalizedOneSided);
++            vr::VRDriverInput()->CreateScalarComponent(container,
++                                                       "/input/pinky_pinch/value",
++                                                       &m_components[ComponentPinkyPinch],
++                                                       vr::VRScalarType_Absolute,
++                                                       vr::VRScalarUnits_NormalizedOneSided);
++            if (m_ownProfile) {
++                vr::VRDriverInput()->CreateScalarComponent(container,
++                                                           "/input/thumbstick/x",
++                                                           &m_components[ComponentStickX],
++                                                           vr::VRScalarType_Absolute,
++                                                           vr::VRScalarUnits_NormalizedTwoSided);
++                vr::VRDriverInput()->CreateScalarComponent(container,
++                                                           "/input/thumbstick/y",
++                                                           &m_components[ComponentStickY],
++                                                           vr::VRScalarType_Absolute,
++                                                           vr::VRScalarUnits_NormalizedTwoSided);
++                vr::VRDriverInput()->CreateBooleanComponent(
++                    container, "/input/thumbstick/click", &m_components[ComponentStickClick]);
++                vr::VRDriverInput()->CreateBooleanComponent(
++                    container, "/input/thumbstick/touch", &m_components[ComponentStickTouch]);
++            }
+ 
+             // Initialize the OpenXR hand joints tracker.
+             {
+@@ -191,6 +252,16 @@ namespace {
+                     createInfo.hand = XR_HAND_RIGHT_EXT;
+                     CHECK_XRCMD(xrCreateHandTrackerEXT(
+                         m_session.Get(), &createInfo, m_otherHandTracker.Put(xrDestroyHandTrackerEXT)));
++                } else {
++                    // Pythia: the right hand follows the left one as well (upstream: only the left follows
++                    // the right, for its palm tap). The pad on the back of a hand is worked by the other
++                    // hand's index finger. If the runtime will not give a second tracker, the right hand
++                    // simply has no pad.
++                    createInfo.hand = XR_HAND_LEFT_EXT;
++                    if (XR_FAILED(xrCreateHandTrackerEXT(
++                            m_session.Get(), &createInfo, m_otherHandTracker.Put(xrDestroyHandTrackerEXT)))) {
++                        DriverLog("No second hand tracker for the right hand: no pad on its back");
++                    }
+                 }
+             }
+ 
+@@ -420,6 +491,7 @@ namespace {
+                         pose.vecAngularVelocity[2] = velocity.angularVelocity.z;
+                     }
+ 
++                    UpdatePoseOffset();
+                     DirectX::XMVECTOR position, orientation, scale;
+                     DirectX::XMMatrixDecompose(&scale, &orientation, &position, m_poseOffset);
+                     pose.vecDriverFromHeadTranslation[0] = DirectX::XMVectorGetX(position);
+@@ -440,10 +512,46 @@ namespace {
+                         pose.result = vr::TrackingResult_Running_OK;
+                     }
+                 }
++
++                // Pythia: for someone who plays with bare hands only ("hands_only"), a hand that tracking has lost
++                // (out of the cameras' sight, behind the other hand) stays plugged in as far as SteamVR is told.
++                // Reported as unplugged, it came and went as a device, and with it the game's hand and gun. It
++                // keeps its last place, standing still, for a moment, and is then "out of range" until seen again.
++                const bool handSeen = pose.poseIsValid;
++                static const bool k_handsOnly = vr::VRSettings()->GetBool("driver_cloudxr", "hands_only");
++                if (k_handsOnly && !m_isYieldingToController) {
++                    if (handSeen) {
++                        if (m_lostSince && time - m_lostSince > 300'000'000) {
++                            DriverLog("Pythia: %s hand seen again after %lld ms",
++                                      isLeft ? "left" : "right",
++                                      (long long)((time - m_lostSince) / 1000000));
++                        }
++                        m_lostSince = 0;
++                        m_lastPose = pose;
++                        m_lastPoseTime = time;
++                        m_hasLastPose = true;
++                    } else if (m_hasLastPose) {
++                        static constexpr XrDuration k_HoldLastPose = 750'000'000;
++                        if (!m_lostSince) {
++                            m_lostSince = time;
++                        }
++                        pose = m_lastPose;
++                        for (auto& speed : pose.vecVelocity) {
++                            speed = 0;
++                        }
++                        for (auto& speed : pose.vecAngularVelocity) {
++                            speed = 0;
++                        }
++                        pose.poseTimeOffset = 0;
++                        pose.result = vr::TrackingResult_Running_OutOfRange;
++                        pose.poseIsValid = time - m_lastPoseTime <= k_HoldLastPose;
++                        pose.deviceIsConnected = true;
++                    }
++                }
+                 vr::VRServerDriverHost()->TrackedDevicePoseUpdated(m_deviceIndex, pose, sizeof(pose));
+ 
+                 // Update the skeleton.
+-                if (pose.poseIsValid) {
++                if (handSeen) {
+                     using namespace DirectX;
+ 
+                     vr::VRBoneTransform_t transforms[BoneCount]{};
+@@ -561,6 +669,129 @@ namespace {
+                         StorePose(transforms[i], openvrPose);
+                     }
+ 
++                    // Pythia: what the game is given for the hand it draws ("hand_skeleton").
++                    //
++                    // A game with no bindings for bare hands is told the hand is a Touch controller, and draws
++                    // its own glove from this skeleton. Seen in Space Pirate Trainer: such a game takes the
++                    // glove's place and turn from the wrist bone and nothing from the root bone (a real
++                    // controller's driver leaves the root alone), so a turn kept in the root bone came out as a
++                    // glove lying backwards. The root bone is therefore left at rest here, and everything is in
++                    // the bones that hang from it.
++                    //
++                    //   1  a hand holding the controller: SteamVR's own pose of a hand on a Touch, with the index
++                    //      finger pulling the trigger as the wearer pinches. Given exactly as a Touch's driver
++                    //      gives it, so the glove holds the game's gun the way the game's makers saw it.
++                    //   0  the wearer's own fingers, with the wrist where that pose has it.
++                    //   2  out of sight: the hand of 1, a hundred metres down.
++                    {
++                        const auto setBone = [&](uint32_t bone, const XMVECTOR& position, const XMVECTOR& orientation) {
++                            transforms[bone].position = {
++                                XMVectorGetX(position), XMVectorGetY(position), XMVectorGetZ(position), 1.f};
++                            transforms[bone].orientation = {XMVectorGetW(orientation),
++                                                            XMVectorGetX(orientation),
++                                                            XMVectorGetY(orientation),
++                                                            XMVectorGetZ(orientation)};
++                        };
++                        const auto bonePosition = [&](uint32_t bone) {
++                            const auto& p = transforms[bone].position;
++                            return XMVectorSet(p.v[0], p.v[1], p.v[2], 0.f);
++                        };
++                        const auto boneOrientation = [&](uint32_t bone) {
++                            const auto& q = transforms[bone].orientation;
++                            return XMVectorSet(q.x, q.y, q.z, q.w);
++                        };
++
++                        if (m_skeletonMode != 0 && LoadGripPose()) {
++                            const float pull = std::clamp(m_indexPinch, 0.f, 1.f);
++                            for (uint32_t i = 0; i < BoneCount; i++) {
++                                XMVECTOR position = XMVectorSet(m_gripPose[i][0], m_gripPose[i][1], m_gripPose[i][2], 0.f);
++                                XMVECTOR orientation =
++                                    XMVectorSet(m_gripPose[i][3], m_gripPose[i][4], m_gripPose[i][5], m_gripPose[i][6]);
++                                if (i >= BoneIndexFinger0 && i <= BoneIndexFinger4) {
++                                    orientation = XMQuaternionSlerp(orientation,
++                                                                    XMVectorSet(m_triggerPose[i][3],
++                                                                                m_triggerPose[i][4],
++                                                                                m_triggerPose[i][5],
++                                                                                m_triggerPose[i][6]),
++                                                                    pull);
++                                }
++                                if (isLeft && i != BoneRoot) {
++                                    // The pose is a right hand's. SteamVR's own way of making a left hand of
++                                    // it (as its Unity plugin mirrors a skeleton): the wrist is mirrored, the
++                                    // first bone of each finger is mirrored and turned half round, and every
++                                    // other bone keeps its turn and has its place reversed.
++                                    const bool startsFinger = i == BoneThumb0 || i == BoneIndexFinger0 ||
++                                                              i == BoneMiddleFinger0 || i == BoneRingFinger0 ||
++                                                              i == BonePinkyFinger0;
++                                    if (i == BoneWrist) {
++                                        position = XMVectorMultiply(position, XMVectorSet(-1.f, 1.f, 1.f, 0.f));
++                                        orientation = XMVectorMultiply(orientation, XMVectorSet(1.f, -1.f, -1.f, 1.f));
++                                    } else if (startsFinger) {
++                                        position = XMVectorMultiply(position, XMVectorSet(-1.f, 1.f, 1.f, 0.f));
++                                        orientation = XMVectorSet(XMVectorGetW(orientation),
++                                                                  -XMVectorGetZ(orientation),
++                                                                  XMVectorGetY(orientation),
++                                                                  -XMVectorGetX(orientation));
++                                    } else {
++                                        position = XMVectorNegate(position);
++                                    }
++                                }
++                                setBone(i, position, orientation);
++                            }
++                        } else {
++                            // The wearer's own fingers. The device's pose is not the wrist any more (the pose
++                            // offset moved it), and the finger bones hang from the wrist bone: give the wrist
++                            // bone the turn the root bone had and the base placement undone (not the wearer's
++                            // own adjustment on top of it). The wrist bone then sits, seen from the device's
++                            // pose, where the pose of a hand on a Touch has it.
++                            XMVECTOR baseScale, baseOrientation, basePosition;
++                            XMMatrixDecompose(&baseScale, &baseOrientation, &basePosition, m_poseBase);
++                            const XMVECTOR undone = XMQuaternionInverse(baseOrientation);
++                            // "First the root's own turn, then the base's turn undone."
++                            const XMVECTOR turn = XMQuaternionMultiply(boneOrientation(BoneRoot), undone);
++                            const XMVECTOR shift = XMVector3Rotate(XMVectorNegate(basePosition), undone);
++                            setBone(BoneWrist,
++                                    XMVectorAdd(shift, XMVector3Rotate(bonePosition(BoneWrist), turn)),
++                                    XMQuaternionMultiply(boneOrientation(BoneWrist), turn));
++                            setBone(BoneRoot, XMVectorZero(), XMQuaternionIdentity());
++                        }
++
++                        // The five helper bones: where the last knuckle of each finger is, seen from the root.
++                        // Followed out along the finger, so they agree with the bones above whichever hand
++                        // those came from.
++                        const auto follow = [&](uint32_t helper, std::initializer_list<uint32_t> chain) {
++                            XMVECTOR position = XMVectorZero();
++                            XMVECTOR orientation = XMQuaternionIdentity();
++                            for (const uint32_t bone : chain) {
++                                position = XMVectorAdd(position, XMVector3Rotate(bonePosition(bone), orientation));
++                                // "First the bone's own turn, then that of the bones before it."
++                                orientation = XMQuaternionMultiply(boneOrientation(bone), orientation);
++                            }
++                            setBone(helper, position, orientation);
++                        };
++                        follow(BoneAux_Thumb, {BoneWrist, BoneThumb0, BoneThumb1, BoneThumb2});
++                        follow(BoneAux_IndexFinger,
++                               {BoneWrist, BoneIndexFinger0, BoneIndexFinger1, BoneIndexFinger2, BoneIndexFinger3});
++                        follow(BoneAux_MiddleFinger,
++                               {BoneWrist, BoneMiddleFinger0, BoneMiddleFinger1, BoneMiddleFinger2, BoneMiddleFinger3});
++                        follow(BoneAux_RingFinger,
++                               {BoneWrist, BoneRingFinger0, BoneRingFinger1, BoneRingFinger2, BoneRingFinger3});
++                        follow(BoneAux_PinkyFinger,
++                               {BoneWrist, BonePinkyFinger0, BonePinkyFinger1, BonePinkyFinger2, BonePinkyFinger3});
++
++                        if (m_skeletonMode == 2) {
++                            const uint32_t hangingFromRoot[] = {BoneWrist,
++                                                                BoneAux_Thumb,
++                                                                BoneAux_IndexFinger,
++                                                                BoneAux_MiddleFinger,
++                                                                BoneAux_RingFinger,
++                                                                BoneAux_PinkyFinger};
++                            for (const uint32_t bone : hangingFromRoot) {
++                                transforms[bone].position.v[1] -= 100.f;
++                            }
++                        }
++                    }
++
+                     vr::VRDriverInput()->UpdateSkeletonComponent(m_components[ComponentSkeleton],
+                                                                  vr::VRSkeletalMotionRange_WithController,
+                                                                  transforms,
+@@ -582,11 +813,18 @@ namespace {
+                     }
+ 
+                     XrHandJointLocationEXT otherJoints[XR_HAND_JOINT_COUNT_EXT] = {};
+-                    if (isLeft) {
++                    if (m_otherHandTracker.Get() != XR_NULL_HANDLE) {
+                         locations.next = nullptr;
+                         locations.jointLocations = otherJoints;
+                         locations.jointCount = XR_HAND_JOINT_COUNT_EXT;
+-                        CHECK_XRCMD(xrLocateHandJointsEXT(m_otherHandTracker.Get(), &info, &locations));
++                        if (isLeft) {
++                            CHECK_XRCMD(xrLocateHandJointsEXT(m_otherHandTracker.Get(), &info, &locations));
++                        } else if (XR_FAILED(xrLocateHandJointsEXT(m_otherHandTracker.Get(), &info, &locations))) {
++                            // Pythia: the right hand's look at the left one is ours, and must not stop it.
++                            for (auto& joint : otherJoints) {
++                                joint = {};
++                            }
++                        }
+                     }
+                     ProcessHandGestures(time, joints, otherJoints, runtimePinch);
+                 }
+@@ -605,10 +843,50 @@ namespace {
+                                    TLArg(isLeft ? "Left" : "Right", "Role"),
+                                    TLArg(time, "Time"));
+ 
+-            if (m_ready && m_isYieldingToController) {
++            // Pythia: a pause that has just ended is not over for a hand that is still pinching. The pinch
++            // that put Pythia's panel away, or one begun while it was open, is not the game's: each hand
++            // waits until it has let go of everything once (and not for ever: a hand at rest can look closed).
++            {
++                const bool holding = m_indexPinch > 0.3f || m_middlePinch > 0.3f || m_ringPinch > 0.3f ||
++                                     m_pinkyPinch > 0.3f || m_fist > 0.5f || m_stickHeld || m_padHeld || m_indexPalmTouch;
++                if (m_inputsPaused) {
++                    if (!m_wasPaused) {
++                        DriverLog("Pythia: %s hand's inputs held back", isLeft ? "left" : "right");
++                    }
++                    m_wasPaused = true;
++                    m_waitsForRelease = true;
++                    m_pauseEnded = 0;
++                } else if (m_waitsForRelease) {
++                    if (m_pauseEnded == 0) {
++                        m_pauseEnded = time;
++                    }
++                    const bool longEnough = time - m_pauseEnded > 1500000000ll;
++                    if (!holding || longEnough) {
++                        DriverLog("Pythia: %s hand's inputs given back %lld ms after the pause ended%s",
++                                  isLeft ? "left" : "right",
++                                  (long long)((time - m_pauseEnded) / 1000000),
++                                  holding ? " (still holding something)" : "");
++                        m_waitsForRelease = false;
++                        m_wasPaused = false;
++                    }
++                }
++            }
++
++            if (m_ready && (m_isYieldingToController || m_inputsPaused || m_waitsForRelease)) {
+                 // Release all inputs while the controller has priority.
++                // Pythia: and while the wearer is adjusting how the hand holds things ("hand_inputs_paused_until"):
++                // the pinches that work the adjustment must not also pull the game's trigger.
+                 vr::VRDriverInput()->UpdateScalarComponent(m_components[ComponentIndexPinch], 0.f, 0.0);
+                 vr::VRDriverInput()->UpdateScalarComponent(m_components[ComponentGrip], 0.f, 0.0);
++                vr::VRDriverInput()->UpdateScalarComponent(m_components[ComponentMiddlePinch], 0.f, 0.0);
++                vr::VRDriverInput()->UpdateScalarComponent(m_components[ComponentRingPinch], 0.f, 0.0);
++                vr::VRDriverInput()->UpdateScalarComponent(m_components[ComponentPinkyPinch], 0.f, 0.0);
++                if (m_ownProfile) {
++                    vr::VRDriverInput()->UpdateScalarComponent(m_components[ComponentStickX], 0.f, 0.0);
++                    vr::VRDriverInput()->UpdateScalarComponent(m_components[ComponentStickY], 0.f, 0.0);
++                    vr::VRDriverInput()->UpdateBooleanComponent(m_components[ComponentStickClick], false, 0.0);
++                    vr::VRDriverInput()->UpdateBooleanComponent(m_components[ComponentStickTouch], false, 0.0);
++                }
+                 if (isLeft) {
+                     vr::VRDriverInput()->UpdateBooleanComponent(m_components[ComponentMenu], false, 0.0);
+                 }
+@@ -638,7 +916,23 @@ namespace {
+                     // Fallback to gesture detection based on hand joints poses.
+                     vr::VRDriverInput()->UpdateScalarComponent(m_components[ComponentIndexPinch], m_indexPinch, 0.0);
+                 }
+-                updateAnalog(ComponentGrip);
++                if (!updateAnalog(ComponentGrip) && m_gripGesture != 0) {
++                    // Pythia: nothing says how hard a bare hand grasps, so a gesture stands in for the grip
++                    // ("hand_grip_gesture"): 1 the middle finger against the thumb, 2 a closed fist.
++                    vr::VRDriverInput()->UpdateScalarComponent(
++                        m_components[ComponentGrip], m_gripGesture == 2 ? m_fist : m_middlePinch, 0.0);
++                }
++                vr::VRDriverInput()->UpdateScalarComponent(m_components[ComponentMiddlePinch], m_middlePinch, 0.0);
++                vr::VRDriverInput()->UpdateScalarComponent(m_components[ComponentRingPinch], m_ringPinch, 0.0);
++                vr::VRDriverInput()->UpdateScalarComponent(m_components[ComponentPinkyPinch], m_pinkyPinch, 0.0);
++                if (m_ownProfile) {
++                    vr::VRDriverInput()->UpdateScalarComponent(m_components[ComponentStickX], m_stickX, 0.0);
++                    vr::VRDriverInput()->UpdateScalarComponent(m_components[ComponentStickY], m_stickY, 0.0);
++                    vr::VRDriverInput()->UpdateBooleanComponent(
++                        m_components[ComponentStickClick], m_stickClickUntil > time, 0.0);
++                    vr::VRDriverInput()->UpdateBooleanComponent(
++                        m_components[ComponentStickTouch], m_stickHeld || m_padHeld, 0.0);
++                }
+                 if (isLeft) {
+                     vr::VRDriverInput()->UpdateBooleanComponent(m_components[ComponentMenu], m_indexPalmTouch, 0.0);
+                 }
+@@ -706,6 +1000,203 @@ namespace {
+                 m_indexPinch = std::max(pinch, m_indexPinch - maxDrop);
+             }
+ 
++            // Pythia: the middle, ring and little finger against the thumb, measured like the index finger's
++            // pinch above. Only the finger nearest the thumb counts: in a closed hand every fingertip is near
++            // the thumb, and that must not press everything at once.
++            {
++                static constexpr XrDuration k_ReleaseDuration = 100'000'000; // 0.1s from 1 to 0.
++                const float maxDrop = (float)elapsed / k_ReleaseDuration;
++                const XrHandJointEXT tips[] = {XR_HAND_JOINT_INDEX_TIP_EXT,
++                                               XR_HAND_JOINT_MIDDLE_TIP_EXT,
++                                               XR_HAND_JOINT_RING_TIP_EXT,
++                                               XR_HAND_JOINT_LITTLE_TIP_EXT};
++                const auto& thumb = joints[XR_HAND_JOINT_THUMB_TIP_EXT];
++                int nearest = -1;
++                float least = 0.f;
++                for (int i = 0; i < 4; i++) {
++                    if (!(Pose::IsPoseValid(joints[tips[i]].locationFlags) && Pose::IsPoseValid(thumb.locationFlags))) {
++                        continue;
++                    }
++                    const float distance = Length(joints[tips[i]].pose.position - thumb.pose.position);
++                    if (nearest < 0 || distance < least) {
++                        nearest = i;
++                        least = distance;
++                    }
++                }
++                float* const pinches[] = {nullptr, &m_middlePinch, &m_ringPinch, &m_pinkyPinch};
++                // Looser than the index finger's pinch (1 cm to 2 cm between the surfaces): these fingers do not
++                // reach the thumb as squarely, and tracking sees them less well. From 3 cm apart (nothing) to
++                // 1.2 cm (all the way). The owner found the tighter measure "really hard to trigger".
++                for (int i = 1; i < 4; i++) {
++                    float pinch = 0.f;
++                    if (i == nearest) {
++                        const float gap = std::max(least - joints[tips[i]].radius - thumb.radius, 0.f);
++                        pinch = 1.f - (std::clamp(gap, 0.012f, 0.03f) - 0.012f) / (0.03f - 0.012f);
++                    }
++                    *pinches[i] = std::max(pinch, *pinches[i] - maxDrop);
++                }
++
++                // A closed fist: the three lower fingertips folded onto the palm. Each counts from 8.5 cm from
++                // the middle of the palm (open) to 5 cm (closed), and the least closed of them decides.
++                float fist = 1.f;
++                const auto& palm = joints[XR_HAND_JOINT_PALM_EXT];
++                for (int i = 1; i < 4; i++) {
++                    if (!(Pose::IsPoseValid(joints[tips[i]].locationFlags) && Pose::IsPoseValid(palm.locationFlags))) {
++                        fist = 0.f;
++                        break;
++                    }
++                    const float distance = Length(joints[tips[i]].pose.position - palm.pose.position);
++                    fist = std::min(fist, std::clamp((0.085f - distance) / (0.085f - 0.05f), 0.f, 1.f));
++                }
++                m_fist = std::max(fist, m_fist - maxDrop);
++            }
++
++            // Pythia: a thumbstick in the air. Holding the ring finger against the thumb takes hold of it where
++            // the hand is; moving the hand from there pushes it: sideways for left and right, up or along the
++            // hand for up, down or back for down. Letting go lets it spring back. A short pinch with no
++            // movement is a click of the stick.
++            {
++                static constexpr float k_Take = 0.6f;                      // The pinch that takes hold.
++                static constexpr float k_LetGo = 0.3f;                     // The pinch that lets go.
++                static constexpr float k_Dead = 0.012f;                    // Metres before the stick leaves its middle.
++                static constexpr float k_Full = 0.06f;                     // Metres for the stick pushed all the way.
++                static constexpr XrDuration k_TapDuration = 350'000'000;   // A pinch shorter than this is a tap.
++                static constexpr XrDuration k_ClickDuration = 150'000'000; // How long a tap holds the click.
++
++                const auto& wrist = joints[XR_HAND_JOINT_WRIST_EXT];
++                const auto& knuckle = joints[XR_HAND_JOINT_MIDDLE_PROXIMAL_EXT];
++                const bool tracked =
++                    Pose::IsPoseValid(wrist.locationFlags) && Pose::IsPoseValid(knuckle.locationFlags);
++
++                if (!m_stickHeld && tracked && m_ringPinch > k_Take) {
++                    m_stickHeld = true;
++                    m_stickOrigin = wrist.pose.position;
++                    m_stickSince = time;
++                    m_stickMost = 0.f;
++                    // "Forward" and "right" for this hold: along the hand as it is now, kept level.
++                    float x = knuckle.pose.position.x - wrist.pose.position.x;
++                    float z = knuckle.pose.position.z - wrist.pose.position.z;
++                    const float level = std::sqrt(x * x + z * z);
++                    if (level > 0.02f) {
++                        x /= level;
++                        z /= level;
++                    } else {
++                        x = 0.f;
++                        z = -1.f;
++                    }
++                    m_stickForward = {x, 0.f, z};
++                    m_stickRight = {-z, 0.f, x};
++                } else if (m_stickHeld && (!tracked || m_ringPinch < k_LetGo)) {
++                    m_stickHeld = false;
++                    if (time - m_stickSince < k_TapDuration && m_stickMost < k_Dead) {
++                        m_stickClickUntil = time + k_ClickDuration;
++                    }
++                }
++
++                m_stickX = 0.f;
++                m_stickY = 0.f;
++                if (m_stickHeld) {
++                    const float dx = wrist.pose.position.x - m_stickOrigin.x;
++                    const float dy = wrist.pose.position.y - m_stickOrigin.y;
++                    const float dz = wrist.pose.position.z - m_stickOrigin.z;
++                    const float x = dx * m_stickRight.x + dz * m_stickRight.z;
++                    const float y = dy + dx * m_stickForward.x + dz * m_stickForward.z;
++                    const float reach = std::sqrt(x * x + y * y);
++                    m_stickMost = std::max(m_stickMost, reach);
++                    if (reach > k_Dead) {
++                        const float push = std::min((reach - k_Dead) / (k_Full - k_Dead), 1.f) / reach;
++                        m_stickX = x * push;
++                        m_stickY = y * push;
++                    }
++                }
++            }
++
++            // Pythia: a pad on the back of the hand, for the same thumbstick. The other hand's index fingertip,
++            // laid on the back of this hand, takes hold of the stick where it touches; dragging it from there
++            // pushes the stick, and lifting it lets go. Directions are as the wearer sees the back of the hand:
++            // toward the fingers is up. A short touch with no drag is a click. While it is held it has the
++            // stick, whatever the ring finger is doing.
++            {
++                static constexpr float k_Touch = 0.02f;                    // Fingertip this near the skin: touching.
++                static constexpr float k_Lift = 0.045f;                    // This far from it: lifted.
++                static constexpr float k_Pad = 0.06f;                      // How far from the middle still counts.
++                static constexpr float k_Dead = 0.006f;                    // Metres before the stick leaves its middle.
++                static constexpr float k_Full = 0.03f;                     // Metres for the stick pushed all the way.
++                static constexpr XrDuration k_TapDuration = 350'000'000;
++                static constexpr XrDuration k_ClickDuration = 150'000'000;
++
++                const auto& palm = joints[XR_HAND_JOINT_PALM_EXT];
++                const auto& wrist = joints[XR_HAND_JOINT_WRIST_EXT];
++                const auto& knuckle = joints[XR_HAND_JOINT_MIDDLE_PROXIMAL_EXT];
++                const auto& indexKnuckle = joints[XR_HAND_JOINT_INDEX_PROXIMAL_EXT];
++                const auto& littleKnuckle = joints[XR_HAND_JOINT_LITTLE_PROXIMAL_EXT];
++                const auto& finger = otherJoints[XR_HAND_JOINT_INDEX_TIP_EXT];
++
++                struct V {
++                    float x, y, z;
++                };
++                const auto from = [](const XrVector3f& a, const XrVector3f& b) { return V{a.x - b.x, a.y - b.y, a.z - b.z}; };
++                const auto dot = [](const V& a, const V& b) { return a.x * b.x + a.y * b.y + a.z * b.z; };
++                const auto cross = [](const V& a, const V& b) {
++                    return V{a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x};
++                };
++                const auto unit = [&](const V& a) {
++                    const float size = std::sqrt(dot(a, a));
++                    return size > 1e-6f ? V{a.x / size, a.y / size, a.z / size} : V{0.f, 0.f, 0.f};
++                };
++
++                bool touching = false;
++                float x = 0.f, y = 0.f;
++                if (Pose::IsPoseValid(palm.locationFlags) && Pose::IsPoseValid(wrist.locationFlags) &&
++                    Pose::IsPoseValid(knuckle.locationFlags) && Pose::IsPoseValid(indexKnuckle.locationFlags) &&
++                    Pose::IsPoseValid(littleKnuckle.locationFlags) && Pose::IsPoseValid(finger.locationFlags)) {
++                    // The back of the hand: "up" toward the fingers, "out" away from the skin, "right" as it is
++                    // seen by someone looking at it.
++                    const V up = unit(from(knuckle.pose.position, wrist.pose.position));
++                    V out = cross(up, from(indexKnuckle.pose.position, littleKnuckle.pose.position));
++                    if (isLeft) {
++                        out = {-out.x, -out.y, -out.z};
++                    }
++                    out = unit(out);
++                    const V right = cross(up, out);
++
++                    const V reach = from(finger.pose.position, palm.pose.position);
++                    const float height = dot(reach, out) - palm.radius - finger.radius;
++                    x = dot(reach, right);
++                    y = dot(reach, up);
++                    const float away = std::sqrt(x * x + y * y);
++                    touching = m_padHeld ? height < k_Lift && away < k_Pad + 0.03f
++                                         : height < k_Touch && height > -0.04f && away < k_Pad;
++                }
++
++                if (touching && !m_padHeld) {
++                    m_padHeld = true;
++                    m_padX = x;
++                    m_padY = y;
++                    m_padSince = time;
++                    m_padMost = 0.f;
++                } else if (!touching && m_padHeld) {
++                    m_padHeld = false;
++                    if (time - m_padSince < k_TapDuration && m_padMost < k_Dead) {
++                        m_stickClickUntil = time + k_ClickDuration;
++                    }
++                }
++
++                if (m_padHeld) {
++                    const float dx = x - m_padX;
++                    const float dy = y - m_padY;
++                    const float dragged = std::sqrt(dx * dx + dy * dy);
++                    m_padMost = std::max(m_padMost, dragged);
++                    m_stickX = 0.f;
++                    m_stickY = 0.f;
++                    if (dragged > k_Dead) {
++                        const float push = std::min((dragged - k_Dead) / (k_Full - k_Dead), 1.f) / dragged;
++                        m_stickX = dx * push;
++                        m_stickY = dy * push;
++                    }
++                }
++            }
++
+             if (isLeft && m_useMenuGesture) {
+                 // Tap the palm of one hand with the index of the other hand.
+                 static constexpr float k_PressThreshold = 0.75f;           // About 1.25cm.
+@@ -759,6 +1250,14 @@ namespace {
+ 
+         void ResetHandGestures() {
+             m_indexPinch = 0.f;
++            m_middlePinch = 0.f;
++            m_ringPinch = 0.f;
++            m_pinkyPinch = 0.f;
++            m_fist = 0.f;
++            m_stickHeld = false;
++            m_padHeld = false;
++            m_stickX = 0.f;
++            m_stickY = 0.f;
+             m_indexPalmTouch = false;
+             m_isPalmTapLatched = false;
+             m_palmTouchStartTime = 0;
+@@ -797,7 +1296,321 @@ namespace {
+         bool m_isActive = false;
+         bool m_isYieldingToController = false;
+ 
++        // Pythia: where the "controller" sits in the hand. SteamVR is given the wrist, and a wrist does not lie
++        // the way a game expects a held controller to lie. A game with no bindings for bare hands is told by
++        // SteamVR that the hand is an Oculus Touch controller, and draws its gun and its glove for a Touch.
++        //
++        //   hand_pose_like   0: the wrist as tracked (as upstream).
++        //                    1: as if the hand held a Touch, from an estimate of where a fist's middle is.
++        //                    2: the same from SteamVR's own pose of a hand on a Touch ("touch_wrist_..." below,
++        //                       which the build reads from the SteamVR on this PC). Falls back to 1 without it.
++        //   hand_pose_pitch, _yaw, _roll (degrees) and hand_pose_x, _y, _z (metres): the wearer's adjustment on
++        //                    top, about the middle of the controller's grip, in the directions of a pistol held
++        //                    upright: pitch tilts the barrel up, yaw turns it inward, x is toward the back of the
++        //                    hand, y toward the thumb, z toward the wrist. Given as the right hand has them.
++        //   hand_pose_left_pitch and so on: the left hand's own numbers (in the same right-hand terms). Until
++        //                    they are set, the left hand uses the right hand's.
++        //   hand_skeleton    the hand the game draws: 1 holding the controller, 0 the wearer's own fingers,
++        //                    2 out of sight. See where the skeleton is updated.
++        //   hand_grip_gesture   what stands in for the grip, which nothing else supplies from a bare hand:
++        //                    1 the middle finger against the thumb (also when nothing is set), 2 a closed
++        //                    fist, 0 nothing. The ring and little finger's pinches are always given.
++        //   hand_inputs_paused_until   while the wearer is adjusting: no trigger, grip or menu from the hands
++        //                    until this time (seconds since 1970). Whoever sets it keeps moving it on.
++        //
++        // Everything is worked out for the right hand and mirrored for the left, and read again every few
++        // frames, so it can be changed while playing and the held thing follows a drag.
++        void UpdatePoseOffset() {
++            if (m_poseOffsetCountdown-- > 0) {
++                return;
++            }
++            m_poseOffsetCountdown = 5;
++
++            using namespace DirectX;
++            const bool isLeft = m_role == vr::TrackedControllerRole_LeftHand;
++
++            const auto setting = [](const std::string& key, float& value) {
++                vr::EVRSettingsError error = vr::VRSettingsError_None;
++                const float read = vr::VRSettings()->GetFloat("driver_cloudxr", key.c_str(), &error);
++                if (error != vr::VRSettingsError_None) {
++                    return false;
++                }
++                value = read;
++                return true;
++            };
++            // The file a program keeps for us comes first ("hand_settings_file"); what it does not say is
++            // taken from SteamVR's settings as before.
++            LoadHandFile();
++            const auto written = [&](const std::string& name) -> const std::string* {
++                const auto found = m_handValues.find(name);
++                return found == m_handValues.end() ? nullptr : &found->second;
++            };
++            const auto writtenNumber = [&](const std::string& name, float& value) {
++                const std::string* words = written(name);
++                if (!words) {
++                    return false;
++                }
++                char* end = nullptr;
++                const float read = std::strtof(words->c_str(), &end);
++                if (end == words->c_str()) {
++                    return false;
++                }
++                value = read;
++                return true;
++            };
++            // A choice written as a word, among the words given; -1 when the file does not say.
++            const auto writtenChoice = [&](const std::string& name, std::initializer_list<const char*> words) {
++                const std::string* chosen = written(name);
++                int32_t index = 0;
++                for (const char* word : words) {
++                    if (chosen && *chosen == word) {
++                        return index;
++                    }
++                    index++;
++                }
++                return (int32_t)-1;
++            };
++            const auto get = [&](const char* name) {
++                float value = 0.f;
++                if ((isLeft && writtenNumber(std::string("left.") + name, value)) || writtenNumber(name, value)) {
++                    return value;
++                }
++                if (!isLeft || !setting(std::string("hand_pose_left_") + name, value)) {
++                    setting(std::string("hand_pose_") + name, value);
++                }
++                return value;
++            };
++
++            {
++                // A time (seconds since 1970), not a switch: a headset that goes away in the middle of an
++                // adjustment cannot leave the hands without their trigger.
++                vr::EVRSettingsError error = vr::VRSettingsError_None;
++                const int32_t until =
++                    vr::VRSettings()->GetInt32("driver_cloudxr", "hand_inputs_paused_until", &error);
++                m_inputsPaused =
++                    error == vr::VRSettingsError_None && static_cast<long long>(until) > static_cast<long long>(std::time(nullptr));
++                if (const std::string* words = written("pause_until")) {
++                    m_inputsPaused = std::strtoll(words->c_str(), nullptr, 10) > static_cast<long long>(std::time(nullptr));
++                }
++            }
++
++            {
++                vr::EVRSettingsError error = vr::VRSettingsError_None;
++                const int32_t gesture = vr::VRSettings()->GetInt32("driver_cloudxr", "hand_grip_gesture", &error);
++                m_gripGesture = error == vr::VRSettingsError_None ? gesture : 1;
++                const int32_t chosen = writtenChoice("grip", {"none", "middle", "fist"});
++                if (chosen >= 0) {
++                    m_gripGesture = chosen;
++                }
++            }
++
++            {
++                // The hand the game draws: 1 holding the controller (also when nothing is set), 0 the
++                // wearer's own fingers, 2 out of sight.
++                vr::EVRSettingsError error = vr::VRSettingsError_None;
++                const int32_t mode = vr::VRSettings()->GetInt32("driver_cloudxr", "hand_skeleton", &error);
++                m_skeletonMode = error == vr::VRSettingsError_None ? mode : 1;
++                const int32_t chosen = writtenChoice("glove", {"fingers", "grip", "hidden"});
++                if (chosen >= 0) {
++                    m_skeletonMode = chosen;
++                }
++            }
++
++            // A placement: "a point given in the inner frame, where is it in the outer one".
++            const auto place = [](float pitch, float yaw, float roll, float x, float y, float z) {
++                return XMMatrixAffineTransformation(
++                    g_XMOne,
++                    XMVectorZero(),
++                    XMQuaternionRotationRollPitchYaw(DEG_TO_RAD(pitch), DEG_TO_RAD(yaw), DEG_TO_RAD(roll)),
++                    XMVectorSet(x, y, z, 0.f));
++            };
++            // The same placement on the other hand.
++            const auto mirrored = [](const XMMATRIX& placement) {
++                const XMMATRIX flip = XMMatrixScaling(-1.f, 1.f, 1.f);
++                return XMMatrixMultiply(XMMatrixMultiply(flip, placement), flip);
++            };
++
++            const XMMATRIX adjust =
++                place(get("pitch"), get("yaw"), get("roll"), get("x"), get("y"), get("z"));
++
++            vr::EVRSettingsError error = vr::VRSettingsError_None;
++            int32_t like = vr::VRSettings()->GetInt32("driver_cloudxr", "hand_pose_like", &error);
++            if (error != vr::VRSettingsError_None || like < 1 || like > 2) {
++                // The wrist as it is, moved by the adjustment alone.
++                m_poseBase = XMMatrixIdentity();
++                m_poseOffset = isLeft ? mirrored(adjust) : adjust;
++                return;
++            }
++
++            // The frame the adjustment works in, seen from the controller's tracked point: at the middle of a
++            // Touch's grip, pointing where it points. SteamVR's own figures (openxr_grip, openxr_aim).
++            const XMMATRIX grip = place(-39.4f, 0.f, 0.f, -0.007f, -0.00182941f, 0.1019482f);
++
++            // The base: the controller's tracked point, seen from the wrist.
++            XMMATRIX base;
++            float p[3], q[4];
++            if (like == 2 && setting("touch_wrist_px", p[0]) && setting("touch_wrist_py", p[1]) &&
++                setting("touch_wrist_pz", p[2]) && setting("touch_wrist_qx", q[0]) &&
++                setting("touch_wrist_qy", q[1]) && setting("touch_wrist_qz", q[2]) &&
++                setting("touch_wrist_qw", q[3])) {
++                // SteamVR's pose says where the wrist bone is, seen from the controller. This driver's wrist
++                // bone sits on the tracked wrist, turned by its root bone's turn (the "magic root transform"
++                // above, after the axis swap that every bone gets). Controller -> wrist bone -> wrist.
++                const XMMATRIX wristBone = XMMatrixAffineTransformation(
++                    g_XMOne, XMVectorZero(), XMQuaternionNormalize(XMVectorSet(q[0], q[1], q[2], q[3])),
++                    XMVectorSet(p[0], p[1], p[2], 0.f));
++                const XMVECTOR magic =
++                    XMQuaternionRotationRollPitchYaw(DEG_TO_RAD(90.f), DEG_TO_RAD(180.f), DEG_TO_RAD(0.f));
++                const XMMATRIX rootTurn = XMMatrixRotationQuaternion(
++                    XMVectorSet(XMVectorGetZ(magic), XMVectorGetY(magic), -XMVectorGetX(magic), XMVectorGetW(magic)));
++                base = XMMatrixMultiply(XMMatrixInverse(nullptr, wristBone), rootTurn);
++            } else {
++                // An estimate: the middle of the fist is 7 cm ahead of the wrist and 2.5 cm toward the palm,
++                // and a pistol held upright in it points along the hand.
++                const XMMATRIX fist = place(0.f, 0.f, 90.f, 0.f, -0.025f, -0.07f);
++                base = XMMatrixMultiply(XMMatrixInverse(nullptr, grip), fist);
++            }
++
++            // Controller point -> the grip's frame -> adjusted -> back -> wrist.
++            const XMMATRIX offset = XMMatrixMultiply(
++                XMMatrixMultiply(XMMatrixMultiply(XMMatrixInverse(nullptr, grip), adjust), grip), base);
++            m_poseBase = isLeft ? mirrored(base) : base;
++            m_poseOffset = isLeft ? mirrored(offset) : offset;
++        }
++
++        // The hand numbers and choices as a program keeps them for us: a small text file of name=value lines
++        // (pitch, yaw, roll in degrees and x, y, z in metres for the right hand; the same with "left." in
++        // front for the left hand's own; glove=grip|fingers|hidden; grip=middle|fist|none; pause_until=a
++        // time in seconds since 1970). Its place is the setting "hand_settings_file". Looked at every few
++        // frames and read again only when it has changed; while it is being rewritten, what was read last
++        // stays. Without the setting or the file, SteamVR's own settings are all there is.
++        void LoadHandFile() {
++            if (m_handFileState == 0) {
++                char place[1024] = {};
++                vr::EVRSettingsError error = vr::VRSettingsError_None;
++                vr::VRSettings()->GetString("driver_cloudxr", "hand_settings_file", place, sizeof(place), &error);
++                m_handFile = error == vr::VRSettingsError_None ? place : "";
++                m_handFileState = m_handFile.empty() ? -1 : 1;
++            }
++            if (m_handFileState < 0) {
++                return;
++            }
++            WIN32_FILE_ATTRIBUTE_DATA about = {};
++            if (!GetFileAttributesExA(m_handFile.c_str(), GetFileExInfoStandard, &about)) {
++                m_handValues.clear();
++                m_handFileTime = 0;
++                return;
++            }
++            const uint64_t written =
++                ((uint64_t)about.ftLastWriteTime.dwHighDateTime << 32) | about.ftLastWriteTime.dwLowDateTime;
++            if (written == m_handFileTime) {
++                return;
++            }
++            std::ifstream file(m_handFile);
++            if (!file) {
++                return;
++            }
++            std::map<std::string, std::string> values;
++            std::string line;
++            while (std::getline(file, line)) {
++                const auto equals = line.find('=');
++                if (equals == std::string::npos) {
++                    continue;
++                }
++                const auto trimmed = [](std::string words) {
++                    const char* blank = " \t\r\n";
++                    const auto first = words.find_first_not_of(blank);
++                    const auto last = words.find_last_not_of(blank);
++                    return first == std::string::npos ? std::string() : words.substr(first, last - first + 1);
++                };
++                values[trimmed(line.substr(0, equals))] = trimmed(line.substr(equals + 1));
++            }
++            if (m_handFileTime == 0) {
++                DriverLog("Pythia: hand settings read from %s (%d values)", m_handFile.c_str(), (int)values.size());
++            }
++            m_handValues = std::move(values);
++            m_handFileTime = written;
++        }
++
++        std::string m_handFile;
++        int m_handFileState = 0;
++        uint64_t m_handFileTime = 0;
++        std::map<std::string, std::string> m_handValues;
++
++        // SteamVR's pose of a right hand holding a Touch, and the same with the trigger pulled: for each of
++        // the 31 bones its place (x y z) and turn (x y z w), as a driver gives them. The build reads them from
++        // the SteamVR on this PC into two long settings ("touch_hand_pose", "touch_hand_trigger").
++        bool LoadGripPose() {
++            if (m_gripPoseState == 0) {
++                m_gripPoseState =
++                    ReadPose("touch_hand_pose", m_gripPose) && ReadPose("touch_hand_trigger", m_triggerPose) ? 1 : -1;
++            }
++            return m_gripPoseState > 0;
++        }
++
++        static bool ReadPose(const char* key, float pose[BoneCount][7]) {
++            std::vector<char> words(16384);
++            vr::EVRSettingsError error = vr::VRSettingsError_None;
++            vr::VRSettings()->GetString("driver_cloudxr", key, words.data(), (uint32_t)words.size(), &error);
++            if (error != vr::VRSettingsError_None) {
++                return false;
++            }
++            const char* at = words.data();
++            for (uint32_t bone = 0; bone < BoneCount; bone++) {
++                for (int k = 0; k < 7; k++) {
++                    char* end = nullptr;
++                    const float value = std::strtof(at, &end);
++                    if (end == at) {
++                        return false;
++                    }
++                    pose[bone][k] = value;
++                    at = end;
++                }
++            }
++            return true;
++        }
++
++        float m_gripPose[BoneCount][7] = {};
++        float m_triggerPose[BoneCount][7] = {};
++        int m_gripPoseState = 0;
++        int32_t m_skeletonMode = 1;
++
+         DirectX::XMMATRIX m_poseOffset = DirectX::XMMatrixIdentity();
++        // The part of the offset that is the placement itself, without the wearer's adjustment.
++        DirectX::XMMATRIX m_poseBase = DirectX::XMMatrixIdentity();
++        // Pythia: where the hand last was, for a hand that tracking has lost ("hands_only").
++        vr::DriverPose_t m_lastPose = {};
++        XrTime m_lastPoseTime = 0;
++        bool m_hasLastPose = false;
++        XrTime m_lostSince = 0;
++
++        bool m_inputsPaused = false;
++        bool m_wasPaused = false;
++        bool m_waitsForRelease = false;
++        XrTime m_pauseEnded = 0;
++        float m_middlePinch = 0.f;
++        float m_ringPinch = 0.f;
++        float m_pinkyPinch = 0.f;
++        float m_fist = 0.f;
++        bool m_ownProfile = false;
++        bool m_stickHeld = false;
++        XrVector3f m_stickOrigin = {};
++        XrVector3f m_stickForward = {0.f, 0.f, -1.f};
++        XrVector3f m_stickRight = {1.f, 0.f, 0.f};
++        XrTime m_stickSince = 0;
++        XrTime m_stickClickUntil = 0;
++        float m_stickMost = 0.f;
++        float m_stickX = 0.f;
++        float m_stickY = 0.f;
++        // The pad on the back of the hand: held, where the fingertip first touched, since when, how far dragged.
++        bool m_padHeld = false;
++        float m_padX = 0.f;
++        float m_padY = 0.f;
++        XrTime m_padSince = 0;
++        float m_padMost = 0.f;
++        // What stands in for the grip: 0 nothing (as upstream), 1 the middle finger's pinch, 2 a closed fist.
++        int32_t m_gripGesture = 1;
++        int m_poseOffsetCountdown = 0;
+     };
+ } // namespace
+ 
+diff --git a/driver_cloudxr/HmdDriver.cpp b/driver_cloudxr/HmdDriver.cpp
+index 1748129..2325d4e 100644
+--- a/driver_cloudxr/HmdDriver.cpp
++++ b/driver_cloudxr/HmdDriver.cpp
+@@ -1353,8 +1353,18 @@ namespace {
+ 
+             vr::VRDriverInput()->UpdateBooleanComponent(m_components[ComponentPresence], m_frameState.shouldRender, 0);
+ 
++            // Pythia: the rate guessed below swings between 60 and 90 Hz from one frame to the next, and SteamVR
++            // re-times itself on every change, which shows as stutter. With "fixed_refresh_rate" set, hold that rate.
++            static const float k_fixedRefreshRate = [] {
++                vr::EVRSettingsError error = vr::VRSettingsError_None;
++                const float rate = vr::VRSettings()->GetFloat("driver_cloudxr", "fixed_refresh_rate", &error);
++                return error == vr::VRSettingsError_None ? rate : 0.f;
++            }();
++
+             // Without XR_FB_display_refresh_rate, guess the refresh rate from the predicted display period.
+-            if (!m_xrGetDisplayRefreshRateFB) {
++            if (!m_xrGetDisplayRefreshRateFB && k_fixedRefreshRate > 0.f) {
++                SetRefreshRate(k_fixedRefreshRate);
++            } else if (!m_xrGetDisplayRefreshRateFB) {
+                 float refreshRate = 1e9f / m_frameState.predictedDisplayPeriod;
+                 TraceLoggingWriteTagged(
+                     local, "HmdDriver_UpdateHeadProperties", TLArg(refreshRate, "PredictedRefreshRate"));
+@@ -1563,9 +1573,21 @@ namespace {
+             // With XR_EXT_hand_tracking_data_source, the hand is only active when the hand is actually tracked (not
+             // holding a controller), so it has priority. Otherwise, the runtime may derive the hand from the controller
+             // being held, so the controller has priority.
+-            const bool wantsHand = m_extensions.IsEnabled(XR_EXT_HAND_TRACKING_DATA_SOURCE_EXTENSION_NAME)
+-                                       ? isHandActive
+-                                       : isHandActive && !isControllerTracked;
++            // Pythia: CloudXR presents bare hands a second time, as a pair of "hand interaction" controllers, so
++            // the rule below keeps taking a tracked hand away from itself and giving it back. With "prefer_hands"
++            // set, for someone who plays without controllers, a tracked hand always stays in control.
++            static const bool k_preferHands = vr::VRSettings()->GetBool("driver_cloudxr", "prefer_hands");
++            // Pythia: and with "hands_only", for someone who has no controllers at all, the hand keeps its role
++            // also while tracking has lost it. A hand out of the cameras' sight for half a second used to hand its
++            // role to the controller CloudXR makes of the same (equally unseen) hand, and take it back on return:
++            // seen fifteen times in ninety seconds of Pistol Whip, each time with the game's hands and guns gone
++            // and its buttons firing as SteamVR swapped one device for the other.
++            static const bool k_handsOnly = vr::VRSettings()->GetBool("driver_cloudxr", "hands_only");
++            const bool wantsHand =
++                k_handsOnly ? true
++                            : (k_preferHands || m_extensions.IsEnabled(XR_EXT_HAND_TRACKING_DATA_SOURCE_EXTENSION_NAME))
++                                  ? isHandActive
++                                  : isHandActive && !isControllerTracked;
+             if (wantsHand == m_isHandInControl[side]) {
+                 m_handRoleChangeTime[side] = 0;
+                 return;
