@@ -81,6 +81,16 @@
         </div>
         <span class="vr-state" :class="vr.cannot_start ? 'bad' : 'ok'">{{ vr.cannot_start ? $t('fork.vr_not_ready') : $t('fork.vr_is_ready') }}</span>
       </div>
+      <div class="fl-row">
+        <svg class="row-icon" width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><path d="M4 7h9.500M11 4l3 3-3 3M16 13H6.500M9 10l-3 3 3 3"/></svg>
+        <div class="fl-row-text">
+          <label class="fl-row-title" for="openxr">{{ $t('fork.vr_openxr') }}</label>
+          <div class="fl-row-desc">{{ openxrDesc }}</div>
+        </div>
+        <div class="form-check form-switch m-0">
+          <input id="openxr" class="form-check-input" type="checkbox" role="switch" :disabled="busy" v-model="openxrSwitch" @change="save({ openxr_switch: openxrSwitch })">
+        </div>
+      </div>
     </section>
 
     <!-- Hands -->
@@ -177,7 +187,7 @@
     data() {
       return {
         vr: null, error: '', busy: false,
-        kit: '', address: '', glove: 'grip', grip: 'middle',
+        kit: '', address: '', glove: 'grip', grip: 'middle', openxrSwitch: false,
         editing: null, draft: null, fields: FIELDS,
       }
     },
@@ -213,6 +223,12 @@
         if (this.vr.cannot_start) return this.vr.cannot_start
         return this.$t('fork.vr_ready_desc')
       },
+      openxrDesc() {
+        const x = this.vr.openxr || {}
+        const name = x.name || this.$t('fork.vr_openxr_none')
+        if (x.held) return this.$t('fork.vr_openxr_held', { before: x.before || this.$t('fork.vr_openxr_none') })
+        return this.$t(this.vr.settings.openxr_switch ? 'fork.vr_openxr_on' : 'fork.vr_openxr_off', { name })
+      },
     },
     async created() {
       await this.refresh(true)
@@ -230,6 +246,7 @@
           this.address = vr.settings.address
           this.glove = vr.settings.glove
           this.grip = vr.settings.grip
+          this.openxrSwitch = !!vr.settings.openxr_switch
         }
       },
       async refresh(all) {

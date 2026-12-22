@@ -502,8 +502,11 @@ public partial class App : Application
             }
 
             var steamVr = SteamLibrary.SteamPath() is string steam && SteamVr.Installed(steam);
-            var orders = await _api.SyncVrAsync(_vr.Status, missing, steamVr, VrAddress.All());
+            if (looked || _steamVrOpenXr == null) _steamVrOpenXr = await Task.Run(SteamVrOpenXr);
+            var orders = await _api.SyncVrAsync(_vr.Status, missing, steamVr, VrAddress.All(), _vr.Stats, _steamVrOpenXr);
             if (orders == null) return;
+            _vr.OpenXrSwitch = orders.OpenXrSwitch;
+            _vr.OpenXrReady = orders.OpenXrReady;
             if (!orders.Kit.Equals(_vrKitFolder, StringComparison.OrdinalIgnoreCase))
             {
                 _vrKitFolder = orders.Kit;
@@ -516,7 +519,7 @@ public partial class App : Application
             if (order.Start)
             {
                 Log.Info($"VR: {(order.Device.Length > 0 ? order.Device : "a device")} asked for game {order.AppId} in VR");
-                _ = _vr.StartAsync(order.AppId, new VrKit(orders.Kit), orders.Address);
+                _ = _vr.StartAsync(order.AppId, new VrKit(orders.Kit), orders.Address, order.Address);
             }
             else
             {
@@ -535,6 +538,22 @@ public partial class App : Application
     }
 
     IReadOnlyList<string>? _vrMissing;
+    string? _steamVrOpenXr;
+
+    /// <summary>SteamVR's own OpenXR runtime file, in the SteamVR this user's Steam runs. Empty when not found.</summary>
+    static string SteamVrOpenXr()
+    {
+        try
+        {
+            if (new VrSteamFiles().Runtime is string runtime)
+            {
+                var file = Path.Combine(runtime, "steamxr_win64.json");
+                if (File.Exists(file)) return file;
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException or InvalidOperationException) { }
+        return "";
+    }
 
     /// <summary>Shows the picture a headset that has not met this PC looks at, or takes it away.</summary>
     void ShowVrPairing(string? picture)

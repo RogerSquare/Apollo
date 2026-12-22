@@ -103,7 +103,7 @@ TEST(VrRequests, AreHandedOverOnce) {
 
   const auto answer = store.sync({}, now);
   ASSERT_EQ(answer["requests"].size(), 2u);
-  EXPECT_EQ(answer["requests"][0], (nlohmann::json {{"action", "start"}, {"appid", 418650}, {"device", "Vision Pro"}}));
+  EXPECT_EQ(answer["requests"][0], (nlohmann::json {{"action", "start"}, {"appid", 418650}, {"device", "Vision Pro"}, {"address", ""}}));
   EXPECT_EQ(answer["requests"][1], (nlohmann::json {{"action", "stop"}}));
   EXPECT_EQ(answer["settings"]["kit"], "D:\\Pythia-VR");
   EXPECT_TRUE(store.sync({}, now)["requests"].empty());
@@ -159,6 +159,83 @@ TEST(VrStatus, AStartJustAskedForIsNotAnsweredWithTheSessionBefore) {
   ended.ask_start(418650, "Vision Pro", now);
   ended.ask_stop();
   EXPECT_EQ(ended.device_status(now + 1)["stage"], "idle");
+}
+
+TEST(VrOpenXr, IsOnlyTouchedWhenTheOwnerSaidSo) {
+  auto store = reported("playing", 620980);
+  EXPECT_EQ(store.openxr_wanted("C:\\Other\\other.json", "D:\\SteamVR\\steamxr_win64.json", now), "");
+  EXPECT_EQ(store.openxr_before, "");
+}
+
+TEST(VrOpenXr, IsSteamVrsForASessionAndPutBackAfter) {
+  const std::string other = "C:\\Other\\other.json";
+  const std::string steamvr = "D:\\SteamVR\\steamxr_win64.json";
+  auto store = reported("preparing", 620980);
+  store.openxr_switch = true;
+
+  EXPECT_EQ(store.openxr_wanted(other, steamvr, now), steamvr);
+  EXPECT_EQ(store.openxr_before, other);
+  // Asked again every second: nothing more to do, and what goes back stays what it was at first.
+  EXPECT_EQ(store.openxr_wanted(steamvr, steamvr, now), "");
+  EXPECT_EQ(store.openxr_before, other);
+  // It survives a restart of the host in the middle of a session.
+  store_t again;
+  again.load(store.saved());
+  EXPECT_EQ(again.openxr_before, other);
+  EXPECT_EQ(again.openxr_set, steamvr);
+
+  store.sync({{"state", {{"stage", "idle"}, {"appid", 0}}}}, now);
+  EXPECT_EQ(store.openxr_wanted(steamvr, steamvr, now), other);
+  EXPECT_EQ(store.openxr_before, "");
+  EXPECT_EQ(store.openxr_wanted(other, steamvr, now), "");
+}
+
+TEST(VrOpenXr, IsLeftAloneWhenItNeedsNoChangeOrCannotBeChanged) {
+  const std::string steamvr = "D:\\SteamVR\\steamxr_win64.json";
+  auto store = reported("playing", 620980);
+  store.openxr_switch = true;
+  // Already SteamVR's: nothing is changed, so nothing is put back later.
+  EXPECT_EQ(store.openxr_wanted(steamvr, steamvr, now), "");
+  EXPECT_EQ(store.openxr_before, "");
+  // SteamVR's file not known, or not found to be SteamVR's.
+  EXPECT_EQ(store.openxr_wanted("C:\\Other\\other.json", "", now), "");
+  EXPECT_EQ(store.openxr_before, "");
+}
+
+TEST(VrOpenXr, IsNotPutBackOverSomeoneElsesChange) {
+  const std::string steamvr = "D:\\SteamVR\\steamxr_win64.json";
+  auto store = reported("playing", 620980);
+  store.openxr_switch = true;
+  EXPECT_EQ(store.openxr_wanted("C:\\Other\\other.json", steamvr, now), steamvr);
+
+  store.sync({{"state", {{"stage", "idle"}}}}, now);
+  // Something else set a third runtime meanwhile: that is not ours to undo, and it is not asked about again.
+  EXPECT_EQ(store.openxr_wanted("C:\\Third\\third.json", steamvr, now), "");
+  EXPECT_EQ(store.openxr_before, "");
+}
+
+TEST(VrOpenXr, WaitsForTheCompanionAppBeforePuttingBack) {
+  const std::string steamvr = "D:\\SteamVR\\steamxr_win64.json";
+  auto store = reported("playing", 620980);
+  store.openxr_switch = true;
+  EXPECT_EQ(store.openxr_wanted("C:\\Other\\other.json", steamvr, now), steamvr);
+  // The companion app went quiet: the session may well be running still.
+  EXPECT_EQ(store.openxr_wanted(steamvr, steamvr, now + 60), "");
+  EXPECT_EQ(store.openxr_before, "C:\\Other\\other.json");
+}
+
+TEST(VrStatus, PassesOnNumbersAndNothingElse) {
+  auto store = reported("playing", 418650);
+  store.state["stats"] = {{"fps", 90}, {"gpu", 46.5}, {"note", "not a number"}, {"nested", {{"a", 1}}}};
+  const auto told = store.device_status(now);
+  EXPECT_EQ(told["stats"], (nlohmann::json {{"fps", 90}, {"gpu", 46.5}}));
+  EXPECT_FALSE(reported("playing", 418650).device_status(now).contains("stats"));
+}
+
+TEST(VrRequests, CarryWhereTheDeviceAskedFrom) {
+  auto store = reported();
+  store.ask_start(418650, "Vision Pro", now, "10.0.0.77");
+  EXPECT_EQ(store.sync({}, now)["requests"][0]["address"], "10.0.0.77");
 }
 
 TEST(VrHands, AChangeDuringASessionBelongsToThatGame) {

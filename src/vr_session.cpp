@@ -16,6 +16,10 @@
 #include <sstream>
 #include <utility>
 
+#ifdef _WIN32
+  #include <Windows.h>
+#endif
+
 using namespace std::literals;
 
 namespace vr_session {
@@ -155,6 +159,11 @@ namespace vr_session {
     tree["address"] = address;
     tree["glove"] = glove;
     tree["grip"] = grip;
+    tree["openxr_switch"] = openxr_switch;
+    // Kept on disk so that a host that was restarted in the middle of a session still knows
+    // what to put back.
+    tree["openxr_before"] = openxr_before;
+    tree["openxr_set"] = openxr_set;
     auto &kept = tree["holds"] = nlohmann::json::object();
     for (const auto &[key, hands] : holds) {
       kept[key] = hands_json(hands);
@@ -178,6 +187,11 @@ namespace vr_session {
     if (const auto word = text_of(tree, "grip"); is_grip(word)) {
       grip = word;
     }
+    if (tree.contains("openxr_switch") && tree["openxr_switch"].is_boolean()) {
+      openxr_switch = tree["openxr_switch"].get<bool>();
+    }
+    openxr_before = text_of(tree, "openxr_before");
+    openxr_set = text_of(tree, "openxr_set");
     if (tree.contains("holds") && tree["holds"].is_object()) {
       holds.clear();
       for (const auto &[key, hands] : tree["holds"].items()) {
@@ -204,6 +218,41 @@ namespace vr_session {
     return found != state.end() && found->is_number_integer() ? found->get<int>() : 0;
   }
 
+  bool store_t::session_active(std::int64_t now) const {
+    if (!companion_alive(now)) {
+      return false;
+    }
+    const auto stage = text_of(state, "stage");
+    return !stage.empty() && stage != "idle" && stage != "failed";
+  }
+
+  std::string store_t::steamvr_openxr() const {
+    return text_of(pc, "steamvr_openxr");
+  }
+
+  std::string store_t::openxr_wanted(const std::string &current, const std::string &steamvr, std::int64_t now) {
+    if (session_active(now)) {
+      if (!openxr_switch || steamvr.empty() || current == steamvr) {
+        return {};
+      }
+      // What was there before the first change is what goes back, however often this is asked.
+      if (openxr_before.empty()) {
+        openxr_before = current;
+      }
+      openxr_set = steamvr;
+      return steamvr;
+    }
+    // No session (or nobody to say there is one): put back what was changed, once. Only from
+    // what it was changed to: if something else has changed it since, that is not ours to undo.
+    if (openxr_before.empty() || !companion_alive(now)) {
+      return {};
+    }
+    const auto back = current == openxr_set ? openxr_before : std::string {};
+    openxr_before.clear();
+    openxr_set.clear();
+    return back;
+  }
+
   std::string store_t::hold_key(int app_id) const {
     const auto own = std::to_string(app_id);
     return app_id > 0 && holds.contains(own) ? own : std::string {default_hold};
@@ -228,7 +277,7 @@ namespace vr_session {
     nlohmann::json answer;
     answer["status"] = true;
     answer["requests"] = std::exchange(requests, {});
-    answer["settings"] = {{"kit", kit}, {"address", address}};
+    answer["settings"] = {{"kit", kit}, {"address", address}, {"openxr_switch", openxr_switch}};
     return answer;
   }
 
@@ -248,10 +297,10 @@ namespace vr_session {
     return {};
   }
 
-  void store_t::ask_start(int app_id, const std::string &device, std::int64_t now) {
+  void store_t::ask_start(int app_id, const std::string &device, std::int64_t now, const std::string &address) {
     // What was asked before and not yet collected is overtaken by this.
     requests.clear();
-    requests.push_back({{"action", "start"}, {"appid", app_id}, {"device", device}});
+    requests.push_back({{"action", "start"}, {"appid", app_id}, {"device", device}, {"address", address}});
     asked_app = app_id;
     asked_at = now;
   }
@@ -292,6 +341,15 @@ namespace vr_session {
       for (const char *name : {"headset", "game", "pairing"}) {
         if (const auto found = state.find(name); found != state.end() && found->is_boolean()) {
           tree[name] = *found;
+        }
+      }
+      // Numbers about the stream, by name: frame rate, load, delay. Only numbers, and not many.
+      if (const auto found = state.find("stats"); found != state.end() && found->is_object()) {
+        auto &stats = tree["stats"] = nlohmann::json::object();
+        for (const auto &[name, number] : found->items()) {
+          if (number.is_number() && name.size() <= 24 && stats.size() < 16) {
+            stats[name] = number;
+          }
         }
       }
       // A start was asked for a moment ago and the companion app has not said anything about it
@@ -415,6 +473,12 @@ namespace vr_session {
         return std::string {name} + " is text";
       }
     }
+    if (body.contains("openxr_switch") && !body["openxr_switch"].is_boolean()) {
+      return "openxr_switch is true or false";
+    }
+    if (body.contains("openxr_switch")) {
+      openxr_switch = body["openxr_switch"].get<bool>();
+    }
     if (body.contains("kit")) {
       kit = text_of(body, "kit");
       // Kept as a person would write it, without the slash at the end some add.
@@ -460,7 +524,7 @@ namespace vr_session {
     tree["cannot_start"] = cannot_start(now);
     tree["state"] = device_status(now);
     tree["pc"] = companion_alive(now) ? pc : nlohmann::json::object();
-    tree["settings"] = {{"kit", kit}, {"address", address}, {"glove", glove}, {"grip", grip}};
+    tree["settings"] = {{"kit", kit}, {"address", address}, {"glove", glove}, {"grip", grip}, {"openxr_switch", openxr_switch}};
     auto &list = tree["holds"] = nlohmann::json::array();
     // The default always shows, set or not: it is what every game without its own uses.
     auto first = hands_json(holds.contains(std::string {default_hold}) ? holds.at(std::string {default_hold}) : hands_t {});
@@ -517,6 +581,181 @@ namespace vr_session {
       }
     }
 
+#ifdef _WIN32
+    constexpr const wchar_t *openxr_key = L"SOFTWARE\\Khronos\\OpenXR\\1";
+
+    std::wstring wide(const std::string &text) {
+      if (text.empty()) {
+        return {};
+      }
+      const int size = MultiByteToWideChar(CP_UTF8, 0, text.data(), (int) text.size(), nullptr, 0);
+      std::wstring out(size, L'\0');
+      MultiByteToWideChar(CP_UTF8, 0, text.data(), (int) text.size(), out.data(), size);
+      return out;
+    }
+
+    std::string narrow(const std::wstring &text) {
+      if (text.empty()) {
+        return {};
+      }
+      const int size = WideCharToMultiByte(CP_UTF8, 0, text.data(), (int) text.size(), nullptr, 0, nullptr, nullptr);
+      std::string out(size, '\0');
+      WideCharToMultiByte(CP_UTF8, 0, text.data(), (int) text.size(), out.data(), size, nullptr, nullptr);
+      return out;
+    }
+
+    std::string read_registry(HKEY root, const wchar_t *key, const wchar_t *name, REGSAM view = 0) {
+      HKEY opened = nullptr;
+      if (RegOpenKeyExW(root, key, 0, KEY_QUERY_VALUE | view, &opened) != ERROR_SUCCESS) {
+        return {};
+      }
+      wchar_t value[1024] = {};
+      DWORD size = sizeof(value) - sizeof(wchar_t);
+      DWORD type = 0;
+      const auto result = RegQueryValueExW(opened, name, nullptr, &type, (BYTE *) value, &size);
+      RegCloseKey(opened);
+      if (result != ERROR_SUCCESS || (type != REG_SZ && type != REG_EXPAND_SZ)) {
+        return {};
+      }
+      return narrow(value);
+    }
+#endif
+
+    /// A path written as UTF-8 text, as everything that comes in as JSON is.
+    std::filesystem::path as_path(const std::string &text) {
+#ifdef _WIN32
+      return std::filesystem::path {wide(text)};
+#else
+      return std::filesystem::path {text};
+#endif
+    }
+
+    std::string as_text(const std::filesystem::path &path) {
+#ifdef _WIN32
+      return narrow(path.wstring());
+#else
+      return path.string();
+#endif
+    }
+
+    /// The OpenXR runtime file every OpenXR program on this PC is sent to. Empty: none, or not Windows.
+    std::string openxr_current() {
+#ifdef _WIN32
+      return read_registry(HKEY_LOCAL_MACHINE, openxr_key, L"ActiveRuntime");
+#else
+      return {};
+#endif
+    }
+
+    bool openxr_write(const std::string &file) {
+#ifdef _WIN32
+      HKEY key = nullptr;
+      if (RegCreateKeyExW(HKEY_LOCAL_MACHINE, openxr_key, 0, nullptr, 0, KEY_SET_VALUE, nullptr, &key, nullptr) != ERROR_SUCCESS) {
+        return false;
+      }
+      const auto value = wide(file);
+      const auto result = RegSetValueExW(key, L"ActiveRuntime", 0, REG_SZ, (const BYTE *) value.c_str(), (DWORD) ((value.size() + 1) * sizeof(wchar_t)));
+      RegCloseKey(key);
+      return result == ERROR_SUCCESS;
+#else
+      return false;
+#endif
+    }
+
+    /// The name a runtime file gives itself ("SteamVR"), or the file's folder when it gives none.
+    std::string openxr_name(const std::string &file) {
+      if (file.empty()) {
+        return {};
+      }
+      try {
+        std::ifstream in(as_path(file));
+        const auto tree = nlohmann::json::parse(in);
+        const auto name = tree.at("runtime").value("name", std::string {});
+        if (!name.empty()) {
+          return name;
+        }
+      } catch (std::exception &) {
+      }
+      return as_text(as_path(file).parent_path().filename());
+    }
+
+    /**
+     * The file is SteamVR's own OpenXR runtime, in a Steam library of the Steam this PC has
+     * installed. The path comes from the companion app, which any program of the signed-in user
+     * can pretend to be, and what is done with it sends every OpenXR program on the PC there:
+     * so it is not taken on trust. Where Steam is comes from the machine's own registry, and
+     * the file has to be the one Steam puts in its SteamVR folder.
+     */
+    bool is_steamvr_openxr(const std::string &file) {
+#ifdef _WIN32
+      std::error_code ec;
+      const auto path = as_path(file);
+      if (path.filename() != "steamxr_win64.json" || !std::filesystem::is_regular_file(path, ec)) {
+        return false;
+      }
+      const auto steam = read_registry(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Valve\\Steam", L"InstallPath", KEY_WOW64_32KEY);
+      if (steam.empty()) {
+        return false;
+      }
+      // Steam's own folder, and every other library it lists.
+      std::vector<std::filesystem::path> libraries {as_path(steam)};
+      {
+        std::ifstream list(as_path(steam) / "steamapps" / "libraryfolders.vdf");
+        std::string line;
+        while (std::getline(list, line)) {
+          const auto name = line.find("\"path\"");
+          if (name == std::string::npos) {
+            continue;
+          }
+          const auto open = line.find('"', name + 6);
+          const auto close = open == std::string::npos ? open : line.find('"', open + 1);
+          if (close == std::string::npos) {
+            continue;
+          }
+          std::string folder;
+          for (std::size_t i = open + 1; i < close; i++) {
+            if (line[i] == '\\' && i + 1 < close && line[i + 1] == '\\') {
+              i++;
+            }
+            folder += line[i];
+          }
+          libraries.push_back(as_path(folder));
+        }
+      }
+      for (const auto &library : libraries) {
+        const auto expected = library / "steamapps" / "common" / "SteamVR" / "steamxr_win64.json";
+        if (std::filesystem::equivalent(expected, path, ec) && std::filesystem::is_regular_file(expected.parent_path() / "bin" / "vrclient_x64.dll", ec)) {
+          return true;
+        }
+      }
+#endif
+      return false;
+    }
+
+    std::string openxr_checked;  ///< The last file found to be SteamVR's: checking reads files, and this is asked every second.
+
+    /// Call with the lock held, after the companion app has reported: switch, or put back.
+    void follow_openxr(std::int64_t now) {
+      const bool had_before = !store.openxr_before.empty();
+      if (!store.openxr_switch && !had_before) {
+        return;
+      }
+      auto steamvr = store.steamvr_openxr();
+      if (!steamvr.empty() && steamvr != openxr_checked) {
+        openxr_checked = is_steamvr_openxr(steamvr) ? steamvr : std::string {};
+      }
+      if (steamvr != openxr_checked) {
+        steamvr.clear();
+      }
+      const auto wanted = store.openxr_wanted(openxr_current(), steamvr, now);
+      if (!wanted.empty()) {
+        openxr_write(wanted);
+      }
+      if (!wanted.empty() || had_before != !store.openxr_before.empty()) {
+        write_whole(settings_path, store.saved().dump(2));
+      }
+    }
+
     /// Call with the lock held, after anything that could change what the driver reads.
     void write_hands() {
       const auto text = store.hands_file(now_seconds());
@@ -547,13 +786,29 @@ namespace vr_session {
       // A file that cannot be read is as good as none: the owner sets things again in the web UI.
     }
     write_hands();
+    // The host stopped while a session had the PC's OpenXR runtime at SteamVR. Nobody may come
+    // to say that session is over, so it goes back now; a session that is in fact still running
+    // has it changed again at the companion app's next report, a second from now.
+    if (!store.openxr_before.empty()) {
+      if (openxr_current() == store.openxr_set) {
+        openxr_write(store.openxr_before);
+      }
+      store.openxr_before.clear();
+      store.openxr_set.clear();
+      save();
+    }
   }
 
   nlohmann::json sync(const nlohmann::json &body) {
     std::lock_guard lg {store_mutex};
-    auto answer = store.sync(body, now_seconds());
-    // A session starting or ending changes which game's hold is in use.
+    const auto now = now_seconds();
+    auto answer = store.sync(body, now);
+    // A session starting or ending changes which game's hold is in use, and which OpenXR runtime.
     write_hands();
+    follow_openxr(now);
+    // Whether OpenXR games will find SteamVR: the companion app waits for this before it starts one.
+    const auto steamvr = store.steamvr_openxr();
+    answer["settings"]["openxr_ready"] = !store.openxr_switch || (!steamvr.empty() && openxr_current() == steamvr);
     return answer;
   }
 
@@ -562,11 +817,11 @@ namespace vr_session {
     return store.device_status(now_seconds());
   }
 
-  std::string device_start(int app_id, const std::string &device) {
+  std::string device_start(int app_id, const std::string &device, const std::string &address) {
     std::lock_guard lg {store_mutex};
     auto why = store.cannot_start(now_seconds());
     if (why.empty()) {
-      store.ask_start(app_id, device, now_seconds());
+      store.ask_start(app_id, device, now_seconds(), address);
     }
     return why;
   }
@@ -590,7 +845,12 @@ namespace vr_session {
 
   nlohmann::json overview() {
     std::lock_guard lg {store_mutex};
-    return store.overview(now_seconds());
+    auto tree = store.overview(now_seconds());
+    // What the PC's OpenXR runtime is now, by the name it gives itself, and whether it is being
+    // held at SteamVR for a session.
+    const auto current = openxr_current();
+    tree["openxr"] = {{"now", current}, {"name", openxr_name(current)}, {"held", !store.openxr_before.empty()}, {"before", openxr_name(store.openxr_before)}};
+    return tree;
   }
 
   std::string set_settings(const nlohmann::json &body) {

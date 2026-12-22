@@ -12,6 +12,11 @@
  * The hand settings are kept here as well, and written to a small text file the SteamVR driver
  * reads while a game runs, so that they outlive SteamVR's own settings being put back after a
  * session.
+ *
+ * One thing only the host can do, because it takes an administrator: games that use OpenXR go
+ * to the PC's one system-wide OpenXR runtime, which is often another VR program's. When the owner
+ * has said so, the host makes SteamVR that runtime while a session runs and puts back what it
+ * was when the session is over.
  */
 #pragma once
 
@@ -82,6 +87,12 @@ namespace vr_session {
     std::string glove = "grip";
     std::string grip = "middle";
     std::map<std::string, hands_t> holds;  ///< By Steam app id, or default_hold.
+    /// The owner allows SteamVR to be made the PC's OpenXR runtime for the length of a session.
+    bool openxr_switch = false;
+    /// What the PC's OpenXR runtime was before a session changed it; empty when nothing is to be put back.
+    std::string openxr_before;
+    /// What it was changed to: only that is ever put back from.
+    std::string openxr_set;
 
     nlohmann::json saved() const;
     /// Takes what it can read and leaves the rest as it is: a file edited by hand must not stop the host.
@@ -101,6 +112,18 @@ namespace vr_session {
     bool companion_alive(std::int64_t now) const;
     /// The Steam app id of the game a session is running for, or 0.
     int session_app(std::int64_t now) const;
+    /// A session is under way, as far as the companion app has said.
+    bool session_active(std::int64_t now) const;
+    /// SteamVR's own OpenXR runtime file, as the companion app found it. Empty: not said.
+    std::string steamvr_openxr() const;
+
+    /**
+     * @brief What to do about the PC's OpenXR runtime now, given what it is.
+     * @param current The runtime file the PC has now.
+     * @param steamvr SteamVR's runtime file, already checked to be SteamVR's; empty when it is not.
+     * @return The file to make it, or empty to leave it. Remembers what to put back.
+     */
+    std::string openxr_wanted(const std::string &current, const std::string &steamvr, std::int64_t now);
     /// The name of the hold a session for `app_id` uses: its own if it has one, else the default.
     std::string hold_key(int app_id) const;
     hands_t hold_for(int app_id) const;
@@ -113,7 +136,7 @@ namespace vr_session {
 
     /// Why a session cannot be started now, in words for a person; empty when it can.
     std::string cannot_start(std::int64_t now) const;
-    void ask_start(int app_id, const std::string &device, std::int64_t now);
+    void ask_start(int app_id, const std::string &device, std::int64_t now, const std::string &address = {});
     void ask_stop();
 
     /// What a headset is told: `{"companion":true,"ready":true,"stage":"waiting","ip":..,...}`
@@ -155,7 +178,8 @@ namespace vr_session {
   nlohmann::json sync(const nlohmann::json &body);
   nlohmann::json device_status();
   /// Asks for a game in VR. Returns why not, or empty when the request waits for the companion app.
-  std::string device_start(int app_id, const std::string &device);
+  /// `address` is where the device asked from: the companion app measures the delay to it.
+  std::string device_start(int app_id, const std::string &device, const std::string &address = {});
   void device_stop();
   /// Changes what `values` names (when `may_change`) and returns the hand values as text.
   std::string device_hands(const std::map<std::string, std::string> &values, bool may_change);

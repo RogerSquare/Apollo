@@ -55,12 +55,15 @@ public sealed record HostAnswer(bool Reachable, HostInfo? Info)
 /// writes to %ProgramData%\ApolloFork\api.token (no web UI password needed).
 /// </summary>
 /// <summary>One thing asked of the PC about VR: start a game in it, or end the session.</summary>
-public sealed record VrOrder(bool Start, int AppId, string Device);
+/// <param name="Address">Where the device asked from. Empty when the host does not say.</param>
+public sealed record VrOrder(bool Start, int AppId, string Device, string Address = "");
 
 /// <summary>What the host hands the tray about VR: what was asked, and the owner's settings.</summary>
 /// <param name="Kit">The folder the VR parts are in. Empty: not set.</param>
 /// <param name="Address">The address headsets are to connect to. Empty: the tray chooses.</param>
-public sealed record VrOrders(IReadOnlyList<VrOrder> Asked, string Kit, string Address);
+/// <param name="OpenXrSwitch">The owner lets the host make SteamVR the PC's OpenXR runtime for a session.</param>
+/// <param name="OpenXrReady">It is SteamVR's now, or need not be.</param>
+public sealed record VrOrders(IReadOnlyList<VrOrder> Asked, string Kit, string Address, bool OpenXrSwitch = false, bool OpenXrReady = true);
 
 public sealed class ApolloApi : IDisposable
 {
@@ -253,7 +256,10 @@ public sealed class ApolloApi : IDisposable
     /// has been asked of it since last time (start a game, end the session) and the owner's VR
     /// settings. Null when the host cannot be reached or is one from before it knew about VR.
     /// </summary>
-    public async Task<VrOrders?> SyncVrAsync(VrStatus status, IReadOnlyList<string> missing, bool steamVr, IReadOnlyList<VrAddress> addresses)
+    /// <param name="stats">Numbers about the stream, by name, for the headset's panel.</param>
+    /// <param name="steamVrOpenXr">SteamVR's own OpenXR runtime file, where found. The host checks it before it uses it.</param>
+    public async Task<VrOrders?> SyncVrAsync(VrStatus status, IReadOnlyList<string> missing, bool steamVr, IReadOnlyList<VrAddress> addresses,
+        IReadOnlyDictionary<string, double>? stats = null, string? steamVrOpenXr = null)
     {
         try
         {
@@ -269,11 +275,13 @@ public sealed class ApolloApi : IDisposable
                     game = status.Game,
                     pairing = status.Pairing,
                     message = status.Message ?? "",
+                    stats = stats ?? new Dictionary<string, double>(),
                 },
                 pc = new
                 {
                     missing,
                     steamvr = steamVr,
+                    steamvr_openxr = steamVrOpenXr ?? "",
                     addresses = addresses.Select(a => new { ip = a.Ip, adapter = a.Adapter, gateway = a.Gateway }).ToArray(),
                 },
             }));
@@ -288,13 +296,17 @@ public sealed class ApolloApi : IDisposable
                     var action = request.TryGetProperty("action", out var a) ? a.GetString() : null;
                     var appId = request.TryGetProperty("appid", out var id) && id.ValueKind == JsonValueKind.Number ? id.GetInt32() : 0;
                     var device = request.TryGetProperty("device", out var d) ? d.GetString() : null;
-                    if (action is "start" or "stop") asked.Add(new VrOrder(action == "start", appId, device ?? ""));
+                    var from = request.TryGetProperty("address", out var f) && f.ValueKind == JsonValueKind.String ? f.GetString() : null;
+                    if (action is "start" or "stop") asked.Add(new VrOrder(action == "start", appId, device ?? "", from ?? ""));
                 }
             }
             string Setting(string name) =>
                 root.TryGetProperty("settings", out var settings) && settings.ValueKind == JsonValueKind.Object
                 && settings.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() ?? "" : "";
-            return new VrOrders(asked, Setting("kit"), Setting("address"));
+            bool Flag(string name, bool otherwise) =>
+                root.TryGetProperty("settings", out var settings) && settings.ValueKind == JsonValueKind.Object
+                && settings.TryGetProperty(name, out var value) && value.ValueKind is JsonValueKind.True or JsonValueKind.False ? value.GetBoolean() : otherwise;
+            return new VrOrders(asked, Setting("kit"), Setting("address"), Flag("openxr_switch", false), Flag("openxr_ready", true));
         }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or JsonException or InvalidOperationException)
         {

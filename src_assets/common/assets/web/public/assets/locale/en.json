@@ -628,7 +628,12 @@
     "vr_x": "Outward",
     "vr_y": "Up",
     "vr_z": "Back",
-    "vr_unreachable": "Pythia Host did not answer."
+    "vr_unreachable": "Pythia Host did not answer.",
+    "vr_openxr": "OpenXR games",
+    "vr_openxr_off": "Off. Games that use OpenXR, such as Beat Saber and Pistol Whip, go to this PC's OpenXR runtime, which is {name}, and do not reach the headset.",
+    "vr_openxr_on": "While a VR session runs, SteamVR is made this PC's OpenXR runtime; when it ends, {name} is put back.",
+    "vr_openxr_held": "SteamVR is this PC's OpenXR runtime for the session that is running. {before} comes back when it ends.",
+    "vr_openxr_none": "none"
   },
   "index": {
     "description": "Pythia Host is a self-hosted game stream host for Moonlight.",

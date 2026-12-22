@@ -108,10 +108,10 @@ public sealed record VrStatus(VrStage Stage, int AppId = 0, string? Ip = null, i
 /// Runs a VR session on this PC from start to end, with nobody at it.
 ///
 /// To start: SteamVR is closed, a copy is taken of its files, ours becomes its only extra driver,
-/// and the endpoint is started. The headset then connects, and only then is the game started:
-/// CloudXR may start afresh for a new connection, and a SteamVR that was already running loses it
-/// and quits. For the same reason a SteamVR that goes away under a connected headset is started
-/// again with the game.
+/// and the endpoint is started. The headset then connects, and only then is SteamVR started, and
+/// the game once SteamVR is up: CloudXR may start afresh for a new connection, and a SteamVR that
+/// was already running loses it and quits. For the same reason a SteamVR that goes away under a
+/// connected headset is started again, and the game after it.
 ///
 /// To end: the game and SteamVR are closed, the endpoint is told to stop, and the copy is put
 /// back, so that whatever VR software the owner has finds SteamVR as it left it. The same is
@@ -127,9 +127,21 @@ public sealed class VrSession : IDisposable
     static readonly TimeSpan ReadyWithin = TimeSpan.FromSeconds(90);
     /// <summary>How long a session waits for a headset that never comes, or does not come back.</summary>
     static readonly TimeSpan HeadsetWithin = TimeSpan.FromMinutes(5);
-    /// <summary>Between two tries at starting the game: SteamVR alone takes half of this.</summary>
-    static readonly TimeSpan BetweenLaunches = TimeSpan.FromSeconds(40);
-    const int LaunchTries = 4;
+    /// <summary>
+    /// How long Steam is left alone with a game it was asked to start. Steam checks files, syncs
+    /// saves and may start the game twice by itself; asking again in the middle of that only
+    /// closes what it had just got running (seen with Beat Saber, 2026-12-21).
+    /// </summary>
+    static readonly TimeSpan BetweenLaunches = TimeSpan.FromSeconds(90);
+    const int LaunchTries = 3;
+    /// <summary>How long SteamVR may take to come up before it is started again.</summary>
+    static readonly TimeSpan BetweenSteamVrStarts = TimeSpan.FromSeconds(45);
+    const int SteamVrTries = 3;
+    /// <summary>SteamVR is given this long with its programs up before a game is started into it.</summary>
+    static readonly TimeSpan SteamVrSettles = TimeSpan.FromSeconds(4);
+    /// <summary>A game gone sooner than this after it came up closed itself; later, the wearer quit it.</summary>
+    static readonly TimeSpan PlayedForReal = TimeSpan.FromSeconds(90);
+    const int QuickExits = 2;
 
     readonly VrSteamFiles _files;
     readonly object _gate = new();
@@ -145,6 +157,29 @@ public sealed class VrSession : IDisposable
     DateTime _headsetSeen;
     DateTime _launched;
     int _launches;
+    DateTime _steamVrAsked;
+    int _steamVrStarts;
+    DateTime? _steamVrUp;
+    /// <summary>Since when the game has been seen running, for the start it is on now.</summary>
+    DateTime? _gameUp;
+    int _quickExits;
+    /// <summary>Where the headset asked from: the delay to it is measured.</summary>
+    string? _headsetAddress;
+    Process? _gpuWatch;
+    volatile IReadOnlyDictionary<string, double> _stats = new Dictionary<string, double>();
+    double? _gpu, _encoder, _ping;
+
+    /// <summary>
+    /// Numbers about the stream while a headset is connected, for the panel it shows in VR:
+    /// "gpu" and "encoder" (percent of the graphics card), "ping_ms" (to the headset and back).
+    /// The headset's own VR streaming tells an app nothing, so they come from here.
+    /// </summary>
+    public IReadOnlyDictionary<string, double> Stats => _stats;
+
+    /// <summary>The owner lets the host make SteamVR the PC's OpenXR runtime for a session.</summary>
+    public bool OpenXrSwitch { get; set; }
+    /// <summary>The host has done so (or it is not wanted): a game that uses OpenXR will find SteamVR.</summary>
+    public bool OpenXrReady { get; set; } = true;
 
     public VrSession(VrSteamFiles? files = null) { _files = files ?? new VrSteamFiles(); }
 
@@ -200,7 +235,8 @@ public sealed class VrSession : IDisposable
     }
 
     /// <summary>Starts a session for a game. One that is already running for it is left alone.</summary>
-    public async Task StartAsync(int appId, VrKit kit, string? address)
+    /// <param name="headset">Where the headset asked from, when the host says.</param>
+    public async Task StartAsync(int appId, VrKit kit, string? address, string? headset = null)
     {
         await _busy.WaitAsync();
         try
@@ -208,6 +244,7 @@ public sealed class VrSession : IDisposable
             var now = Status;
             if (Running && now.AppId == appId && now.Stage != VrStage.Ending) return;
             if (Running) await EndLockedAsync(null);
+            _headsetAddress = string.IsNullOrWhiteSpace(headset) ? null : headset;
             await Task.Run(() => Begin(appId, kit, address));
         }
         finally { _busy.Release(); }
@@ -241,8 +278,7 @@ public sealed class VrSession : IDisposable
             _files.SetRoom();
 
             _headset = false;
-            _launches = 0;
-            _launched = DateTime.MinValue;
+            ForgetStarts();
             _headsetSeen = DateTime.UtcNow;
             StartEndpoint(kit, ip, appId);
         }
@@ -291,10 +327,84 @@ public sealed class VrSession : IDisposable
                 {
                     await Task.Delay(TimeSpan.FromSeconds(2), watch);
                     Look(appId, began);
+                    await MeasureAsync();
                 }
             }
             catch (OperationCanceledException) { }
         });
+        WatchGpu(watch);
+    }
+
+    /// <summary>
+    /// The graphics card's load, from NVIDIA's own tool, which prints a line every two seconds
+    /// for as long as the session runs. Without the tool there are no such numbers.
+    /// </summary>
+    void WatchGpu(CancellationToken watch)
+    {
+        try
+        {
+            var start = new ProcessStartInfo("nvidia-smi")
+            {
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                RedirectStandardOutput = true,
+            };
+            foreach (var argument in new[] { "--query-gpu=utilization.gpu,utilization.encoder", "--format=csv,noheader,nounits", "-l", "2" }) start.ArgumentList.Add(argument);
+            var tool = Process.Start(start);
+            if (tool == null) return;
+            _gpuWatch = tool;
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    while (await tool.StandardOutput.ReadLineAsync(watch) is string line)
+                    {
+                        // "46, 31": the first card's load and its encoder's.
+                        var parts = line.Split(',');
+                        if (parts.Length >= 2 && double.TryParse(parts[0].Trim(), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var gpu)
+                            && double.TryParse(parts[1].Trim(), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var encoder))
+                        {
+                            _gpu = gpu;
+                            _encoder = encoder;
+                        }
+                    }
+                }
+                catch (Exception ex) when (ex is OperationCanceledException or IOException or ObjectDisposedException) { }
+            });
+        }
+        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException)
+        {
+            Log.Info("VR: no graphics card numbers (nvidia-smi was not found)");
+        }
+    }
+
+    /// <summary>Every two seconds: the delay to the headset, and the numbers put together.</summary>
+    async Task MeasureAsync()
+    {
+        if (!_headset)
+        {
+            if (_stats.Count > 0) _stats = new Dictionary<string, double>();
+            return;
+        }
+        if (_headsetAddress != null)
+        {
+            try
+            {
+                using var ping = new Ping();
+                var answer = await ping.SendPingAsync(_headsetAddress, 400);
+                // Whole milliseconds are all Windows gives: 0 is "under one".
+                _ping = answer.Status == IPStatus.Success ? Math.Max(answer.RoundtripTime, 0.5) : null;
+            }
+            catch (Exception ex) when (ex is PingException or InvalidOperationException or SocketException or ArgumentException)
+            {
+                _ping = null;
+            }
+        }
+        var numbers = new Dictionary<string, double>();
+        if (_gpu is double gpu) numbers["gpu"] = gpu;
+        if (_encoder is double encoder) numbers["encoder"] = encoder;
+        if (_ping is double delay) numbers["ping_ms"] = delay;
+        _stats = numbers;
     }
 
     void Heard(string line, int appId)
@@ -324,8 +434,8 @@ public sealed class VrSession : IDisposable
                 {
                     _headset = headset;
                     _headsetSeen = DateTime.UtcNow;
-                    // A new connection gets a new count of tries, and the game straight away.
-                    if (headset) { _launches = 0; _launched = DateTime.MinValue; }
+                    // A new connection gets a new count of tries, and SteamVR straight away.
+                    if (headset) ForgetStarts();
                 }
                 Change(s => s with { Headset = headset });
                 break;
@@ -374,14 +484,68 @@ public sealed class VrSession : IDisposable
         // to it before it starts, so this is a second line of defence, not the way it is meant to go.
         if (names.Contains("steamvr_room_setup", StringComparer.OrdinalIgnoreCase)) CloseByName("steamvr_room_setup");
 
-        // Steam's "running app" may name SteamVR itself while a VR game runs: look for the game.
-        var steamVr = names.Contains("vrserver", StringComparer.OrdinalIgnoreCase);
-        var game = steamVr && _gameFolder != null && new GameFamily(_gameFolder).Refresh(Native.Processes());
+        // SteamVR first. The headset then has SteamVR's own scene to look at within seconds, where
+        // it would otherwise look into nothing until the game is up; and a game started into a
+        // SteamVR that is already there finds its headset at once.
+        var steamVr = names.Contains("vrserver", StringComparer.OrdinalIgnoreCase) && names.Contains("vrcompositor", StringComparer.OrdinalIgnoreCase);
+        if (!steamVr)
+        {
+            _steamVrUp = null;
+            _gameUp = null;         // a game does not outlive its SteamVR in any way worth keeping
+            if (now - _steamVrAsked < BetweenSteamVrStarts) return;
+            if (_steamVrStarts >= SteamVrTries)
+            {
+                _ = EndAsync("SteamVR did not start on the PC.");
+                return;
+            }
+            _steamVrStarts++;
+            _steamVrAsked = now;
+            Change(s => s with { Stage = VrStage.Starting, Game = false });
+            StartSteamVr();
+            return;
+        }
+        _steamVrUp ??= now;
+
+        // Steam's "running app" names SteamVR itself while a VR game runs: look for the game's own programs.
+        var game = _gameFolder != null && new GameFamily(_gameFolder).Refresh(Native.Processes());
         if (game)
         {
+            _gameUp ??= now;
             Change(s => s with { Stage = VrStage.Playing, Game = true });
             return;
         }
+
+        if (_gameUp is DateTime up)
+        {
+            // It was running and is gone.
+            _gameUp = null;
+            var ran = now - up;
+            if (ran >= PlayedForReal)
+            {
+                Log.Info($"VR: the game was closed after {ran.TotalMinutes:0} min; ending the session with it");
+                _ = EndAsync();
+                return;
+            }
+            _quickExits++;
+            Log.Info($"VR: the game closed itself {ran.TotalSeconds:0} s after it came up ({_quickExits} time(s))");
+            if (_quickExits >= QuickExits)
+            {
+                _ = EndAsync(OpenXrSwitch
+                    ? "The game closes itself right after it starts on the PC."
+                    : "The game closes itself right after it starts. If it uses OpenXR, it needs SteamVR to be the PC's OpenXR runtime while it runs: turn on OpenXR games under VR in Pythia Host's web console on the PC.");
+                return;
+            }
+            // Steam often starts such a game again by itself: see whether it does before asking.
+            _launched = now - BetweenLaunches + TimeSpan.FromSeconds(20);
+            Change(s => s with { Stage = VrStage.Starting, Game = false });
+            return;
+        }
+
+        if (now - _steamVrUp < SteamVrSettles) return;
+        // A game that uses OpenXR goes wherever the PC's OpenXR runtime points when it starts:
+        // give the host its moment to point it at SteamVR. Not for ever: a game that does not
+        // use OpenXR does not care.
+        if (OpenXrSwitch && !OpenXrReady && now - _steamVrUp < TimeSpan.FromSeconds(15)) return;
         if (now - _launched < BetweenLaunches) return;
         if (_launches >= LaunchTries)
         {
@@ -399,6 +563,40 @@ public sealed class VrSession : IDisposable
         catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException)
         {
             _ = EndAsync("Steam could not be asked to start the game: " + ex.Message);
+        }
+    }
+
+    void ForgetStarts()
+    {
+        _launches = 0;
+        _launched = DateTime.MinValue;
+        _steamVrStarts = 0;
+        _steamVrAsked = DateTime.MinValue;
+        _steamVrUp = null;
+        _gameUp = null;
+        _quickExits = 0;
+    }
+
+    /// <summary>Starts SteamVR by its own starter where that is found, else through Steam.</summary>
+    void StartSteamVr()
+    {
+        try
+        {
+            var starter = _files.Runtime is string runtime ? Path.Combine(runtime, "bin", "win64", "vrstartup.exe") : null;
+            if (starter != null && File.Exists(starter))
+            {
+                Log.Info($"VR: starting SteamVR (try {_steamVrStarts})");
+                using var started = Process.Start(new ProcessStartInfo(starter) { UseShellExecute = false, WorkingDirectory = Path.GetDirectoryName(starter)! });
+            }
+            else
+            {
+                Log.Info($"VR: asking Steam to start SteamVR (try {_steamVrStarts})");
+                using var asked = Process.Start(new ProcessStartInfo($"steam://run/{SteamVr.SteamVrAppId}") { UseShellExecute = true });
+            }
+        }
+        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException or IOException)
+        {
+            Log.Error("VR: starting SteamVR", ex);
         }
     }
 
@@ -424,6 +622,15 @@ public sealed class VrSession : IDisposable
     void CleanUp()
     {
         _watch?.Cancel();
+        _stats = new Dictionary<string, double>();
+        _gpu = _encoder = _ping = null;
+        if (_gpuWatch is Process tool)
+        {
+            _gpuWatch = null;
+            try { if (!tool.HasExited) tool.Kill(); }
+            catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception) { }
+            tool.Dispose();
+        }
         if (_pairPicture != null)
         {
             _pairPicture = null;

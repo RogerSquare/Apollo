@@ -1888,7 +1888,7 @@ namespace nvhttp {
       write_vr_json(response, SimpleWeb::StatusCode::client_error_not_found, {{"ok", false}, {"message", "That game is not installed on the PC."}});
       return;
     }
-    const auto why_not = vr_session::device_start(app_id, named_cert_p->name);
+    const auto why_not = vr_session::device_start(app_id, named_cert_p->name, net::addr_to_normalized_string(request->remote_endpoint().address()));
     if (!why_not.empty()) {
       BOOST_LOG(info) << "VR: ["sv << named_cert_p->name << "] asked for app "sv << app_id << ", which cannot be started: "sv << why_not;
       write_vr_json(response, SimpleWeb::StatusCode::success_ok, {{"ok", false}, {"message", why_not}});
