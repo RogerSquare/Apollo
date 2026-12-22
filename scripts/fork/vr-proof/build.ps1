@@ -407,6 +407,10 @@ if ($HandTracking) {
         $added += ",`r`n    `"touch_hand_pose`": `"$($pose.Rest)`",`r`n    `"touch_hand_trigger`": `"$($pose.Trigger)`""
         $added += ",`r`n    `"hand_skeleton`": 1"
     }
+    # hand_settings_file: where Pythia Host keeps the hand numbers and choices for the driver, once it does.
+    # Until that file is there, the driver goes by SteamVR's own settings.
+    $handFile = (Join-Path $env:ProgramData "Pythia Host\vr-hands.txt").Replace("\", "/")
+    $added += ",`r`n    `"hand_settings_file`": `"$handFile`""
     # hand_profile 1: the hand goes by a controller profile of our own, which has a thumbstick.
     $ownProfile = Install-HandProfile $driver
     if ($ownProfile) { $added += ",`r`n    `"hand_profile`": 1" }

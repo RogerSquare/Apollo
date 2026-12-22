@@ -1,19 +1,22 @@
 diff --git a/driver_cloudxr/HandDriver.cpp b/driver_cloudxr/HandDriver.cpp
-index 7d16c66..fbba4e3 100644
+index 7d16c66..114c468 100644
 --- a/driver_cloudxr/HandDriver.cpp
 +++ b/driver_cloudxr/HandDriver.cpp
-@@ -21,6 +21,10 @@
+@@ -21,6 +21,13 @@
  // SOFTWARE.
  
  #include "pch.h"
 +#include <cstdlib>
 +#include <ctime>
++#include <fstream>
 +#include <initializer_list>
++#include <map>
++#include <string>
 +#include <vector>
  
  #include "HandDriver.h"
  #include "Tracing.h"
-@@ -72,6 +76,15 @@ namespace {
+@@ -72,6 +79,15 @@ namespace {
          ComponentIndexPinch,
          ComponentGrip,
          ComponentMenu,
@@ -29,7 +32,7 @@ index 7d16c66..fbba4e3 100644
  
          ComponentCount,
      };
-@@ -122,8 +135,18 @@ namespace {
+@@ -122,8 +138,18 @@ namespace {
              vr::VRProperties()->SetStringProperty(container, vr::Prop_TrackingSystemName_String, "vrlink");
  
              vr::VRProperties()->SetStringProperty(container, vr::Prop_ManufacturerName_String, "Hand Tracking");
@@ -50,7 +53,7 @@ index 7d16c66..fbba4e3 100644
              vr::VRProperties()->SetStringProperty(container,
                                                    vr::Prop_ModelNumber_String,
                                                    isLeft ? "VRLink Hand Tracker (Left Hand)"
-@@ -131,7 +154,9 @@ namespace {
+@@ -131,7 +157,9 @@ namespace {
              vr::VRProperties()->SetStringProperty(container, vr::Prop_SerialNumber_String, GetSerialNumber());
              vr::VRProperties()->SetStringProperty(container,
                                                    vr::Prop_InputProfilePath_String,
@@ -61,7 +64,7 @@ index 7d16c66..fbba4e3 100644
              vr::VRProperties()->SetBoolProperty(container, vr::Prop_DeviceHasNoIMU_Bool, true);
  
              vr::VRProperties()->SetStringProperty(
-@@ -169,6 +194,39 @@ namespace {
+@@ -169,6 +197,39 @@ namespace {
                  vr::VRDriverInput()->CreateBooleanComponent(
                      container, "/input/system/click", &m_components[ComponentMenu]);
              }
@@ -101,7 +104,7 @@ index 7d16c66..fbba4e3 100644
  
              // Initialize the OpenXR hand joints tracker.
              {
-@@ -191,6 +249,16 @@ namespace {
+@@ -191,6 +252,16 @@ namespace {
                      createInfo.hand = XR_HAND_RIGHT_EXT;
                      CHECK_XRCMD(xrCreateHandTrackerEXT(
                          m_session.Get(), &createInfo, m_otherHandTracker.Put(xrDestroyHandTrackerEXT)));
@@ -118,7 +121,7 @@ index 7d16c66..fbba4e3 100644
                  }
              }
  
-@@ -420,6 +488,7 @@ namespace {
+@@ -420,6 +491,7 @@ namespace {
                          pose.vecAngularVelocity[2] = velocity.angularVelocity.z;
                      }
  
@@ -126,7 +129,7 @@ index 7d16c66..fbba4e3 100644
                      DirectX::XMVECTOR position, orientation, scale;
                      DirectX::XMMatrixDecompose(&scale, &orientation, &position, m_poseOffset);
                      pose.vecDriverFromHeadTranslation[0] = DirectX::XMVectorGetX(position);
-@@ -561,6 +630,129 @@ namespace {
+@@ -561,6 +633,129 @@ namespace {
                          StorePose(transforms[i], openvrPose);
                      }
  
@@ -256,7 +259,7 @@ index 7d16c66..fbba4e3 100644
                      vr::VRDriverInput()->UpdateSkeletonComponent(m_components[ComponentSkeleton],
                                                                   vr::VRSkeletalMotionRange_WithController,
                                                                   transforms,
-@@ -582,11 +774,18 @@ namespace {
+@@ -582,11 +777,18 @@ namespace {
                      }
  
                      XrHandJointLocationEXT otherJoints[XR_HAND_JOINT_COUNT_EXT] = {};
@@ -277,7 +280,7 @@ index 7d16c66..fbba4e3 100644
                      }
                      ProcessHandGestures(time, joints, otherJoints, runtimePinch);
                  }
-@@ -605,10 +804,21 @@ namespace {
+@@ -605,10 +807,21 @@ namespace {
                                     TLArg(isLeft ? "Left" : "Right", "Role"),
                                     TLArg(time, "Time"));
  
@@ -300,7 +303,7 @@ index 7d16c66..fbba4e3 100644
                  if (isLeft) {
                      vr::VRDriverInput()->UpdateBooleanComponent(m_components[ComponentMenu], false, 0.0);
                  }
-@@ -638,7 +848,23 @@ namespace {
+@@ -638,7 +851,23 @@ namespace {
                      // Fallback to gesture detection based on hand joints poses.
                      vr::VRDriverInput()->UpdateScalarComponent(m_components[ComponentIndexPinch], m_indexPinch, 0.0);
                  }
@@ -325,7 +328,7 @@ index 7d16c66..fbba4e3 100644
                  if (isLeft) {
                      vr::VRDriverInput()->UpdateBooleanComponent(m_components[ComponentMenu], m_indexPalmTouch, 0.0);
                  }
-@@ -706,6 +932,203 @@ namespace {
+@@ -706,6 +935,203 @@ namespace {
                  m_indexPinch = std::max(pinch, m_indexPinch - maxDrop);
              }
  
@@ -529,7 +532,7 @@ index 7d16c66..fbba4e3 100644
              if (isLeft && m_useMenuGesture) {
                  // Tap the palm of one hand with the index of the other hand.
                  static constexpr float k_PressThreshold = 0.75f;           // About 1.25cm.
-@@ -759,6 +1182,14 @@ namespace {
+@@ -759,6 +1185,14 @@ namespace {
  
          void ResetHandGestures() {
              m_indexPinch = 0.f;
@@ -544,7 +547,7 @@ index 7d16c66..fbba4e3 100644
              m_indexPalmTouch = false;
              m_isPalmTapLatched = false;
              m_palmTouchStartTime = 0;
-@@ -797,7 +1228,207 @@ namespace {
+@@ -797,7 +1231,309 @@ namespace {
          bool m_isActive = false;
          bool m_isYieldingToController = false;
  
@@ -590,8 +593,43 @@ index 7d16c66..fbba4e3 100644
 +                value = read;
 +                return true;
 +            };
++            // The file a program keeps for us comes first ("hand_settings_file"); what it does not say is
++            // taken from SteamVR's settings as before.
++            LoadHandFile();
++            const auto written = [&](const std::string& name) -> const std::string* {
++                const auto found = m_handValues.find(name);
++                return found == m_handValues.end() ? nullptr : &found->second;
++            };
++            const auto writtenNumber = [&](const std::string& name, float& value) {
++                const std::string* words = written(name);
++                if (!words) {
++                    return false;
++                }
++                char* end = nullptr;
++                const float read = std::strtof(words->c_str(), &end);
++                if (end == words->c_str()) {
++                    return false;
++                }
++                value = read;
++                return true;
++            };
++            // A choice written as a word, among the words given; -1 when the file does not say.
++            const auto writtenChoice = [&](const std::string& name, std::initializer_list<const char*> words) {
++                const std::string* chosen = written(name);
++                int32_t index = 0;
++                for (const char* word : words) {
++                    if (chosen && *chosen == word) {
++                        return index;
++                    }
++                    index++;
++                }
++                return (int32_t)-1;
++            };
 +            const auto get = [&](const char* name) {
 +                float value = 0.f;
++                if ((isLeft && writtenNumber(std::string("left.") + name, value)) || writtenNumber(name, value)) {
++                    return value;
++                }
 +                if (!isLeft || !setting(std::string("hand_pose_left_") + name, value)) {
 +                    setting(std::string("hand_pose_") + name, value);
 +                }
@@ -606,12 +644,19 @@ index 7d16c66..fbba4e3 100644
 +                    vr::VRSettings()->GetInt32("driver_cloudxr", "hand_inputs_paused_until", &error);
 +                m_inputsPaused =
 +                    error == vr::VRSettingsError_None && static_cast<long long>(until) > static_cast<long long>(std::time(nullptr));
++                if (const std::string* words = written("pause_until")) {
++                    m_inputsPaused = std::strtoll(words->c_str(), nullptr, 10) > static_cast<long long>(std::time(nullptr));
++                }
 +            }
 +
 +            {
 +                vr::EVRSettingsError error = vr::VRSettingsError_None;
 +                const int32_t gesture = vr::VRSettings()->GetInt32("driver_cloudxr", "hand_grip_gesture", &error);
 +                m_gripGesture = error == vr::VRSettingsError_None ? gesture : 1;
++                const int32_t chosen = writtenChoice("grip", {"none", "middle", "fist"});
++                if (chosen >= 0) {
++                    m_gripGesture = chosen;
++                }
 +            }
 +
 +            {
@@ -620,6 +665,10 @@ index 7d16c66..fbba4e3 100644
 +                vr::EVRSettingsError error = vr::VRSettingsError_None;
 +                const int32_t mode = vr::VRSettings()->GetInt32("driver_cloudxr", "hand_skeleton", &error);
 +                m_skeletonMode = error == vr::VRSettingsError_None ? mode : 1;
++                const int32_t chosen = writtenChoice("glove", {"fingers", "grip", "hidden"});
++                if (chosen >= 0) {
++                    m_skeletonMode = chosen;
++                }
 +            }
 +
 +            // A placement: "a point given in the inner frame, where is it in the outer one".
@@ -683,6 +732,62 @@ index 7d16c66..fbba4e3 100644
 +            m_poseBase = isLeft ? mirrored(base) : base;
 +            m_poseOffset = isLeft ? mirrored(offset) : offset;
 +        }
++
++        // The hand numbers and choices as a program keeps them for us: a small text file of name=value lines
++        // (pitch, yaw, roll in degrees and x, y, z in metres for the right hand; the same with "left." in
++        // front for the left hand's own; glove=grip|fingers|hidden; grip=middle|fist|none; pause_until=a
++        // time in seconds since 1970). Its place is the setting "hand_settings_file". Looked at every few
++        // frames and read again only when it has changed; while it is being rewritten, what was read last
++        // stays. Without the setting or the file, SteamVR's own settings are all there is.
++        void LoadHandFile() {
++            if (m_handFileState == 0) {
++                char place[1024] = {};
++                vr::EVRSettingsError error = vr::VRSettingsError_None;
++                vr::VRSettings()->GetString("driver_cloudxr", "hand_settings_file", place, sizeof(place), &error);
++                m_handFile = error == vr::VRSettingsError_None ? place : "";
++                m_handFileState = m_handFile.empty() ? -1 : 1;
++            }
++            if (m_handFileState < 0) {
++                return;
++            }
++            WIN32_FILE_ATTRIBUTE_DATA about = {};
++            if (!GetFileAttributesExA(m_handFile.c_str(), GetFileExInfoStandard, &about)) {
++                m_handValues.clear();
++                m_handFileTime = 0;
++                return;
++            }
++            const uint64_t written =
++                ((uint64_t)about.ftLastWriteTime.dwHighDateTime << 32) | about.ftLastWriteTime.dwLowDateTime;
++            if (written == m_handFileTime) {
++                return;
++            }
++            std::ifstream file(m_handFile);
++            if (!file) {
++                return;
++            }
++            std::map<std::string, std::string> values;
++            std::string line;
++            while (std::getline(file, line)) {
++                const auto equals = line.find('=');
++                if (equals == std::string::npos) {
++                    continue;
++                }
++                const auto trimmed = [](std::string words) {
++                    const char* blank = " \t\r\n";
++                    const auto first = words.find_first_not_of(blank);
++                    const auto last = words.find_last_not_of(blank);
++                    return first == std::string::npos ? std::string() : words.substr(first, last - first + 1);
++                };
++                values[trimmed(line.substr(0, equals))] = trimmed(line.substr(equals + 1));
++            }
++            m_handValues = std::move(values);
++            m_handFileTime = written;
++        }
++
++        std::string m_handFile;
++        int m_handFileState = 0;
++        uint64_t m_handFileTime = 0;
++        std::map<std::string, std::string> m_handValues;
 +
 +        // SteamVR's pose of a right hand holding a Touch, and the same with the trigger pulled: for each of
 +        // the 31 bones its place (x y z) and turn (x y z w), as a driver gives them. The build reads them from
