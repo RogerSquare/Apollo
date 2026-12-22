@@ -9,6 +9,8 @@
 // standard includes
 #include "branding.h"
 #include <filesystem>
+#include <map>
+#include <optional>
 #include <fstream>
 #include <set>
 #include <sstream>
@@ -43,6 +45,7 @@
 #include "utility.h"
 #include "uuid.h"
 #include "video.h"
+#include "vr_session.h"
 
 #ifdef _WIN32
   #include "platform/windows/utils.h"
@@ -1394,6 +1397,155 @@ namespace confighttp {
     send_response(response, output_tree);
   }
 
+  /// Reads a request's body as JSON. Answers the request itself, and returns nothing, when it is not JSON.
+  static std::optional<nlohmann::json> json_body(resp_https_t response, req_https_t request) {
+    std::stringstream ss;
+    ss << request->content.rdbuf();
+    try {
+      return nlohmann::json::parse(ss.str());
+    } catch (std::exception &e) {
+      bad_request(response, request, e.what());
+      return std::nullopt;
+    }
+  }
+
+  /**
+   * @brief The VR page of the web UI.
+   */
+  void getVrPage(resp_https_t response, req_https_t request) {
+    if (!authenticate(response, request, true)) {
+      return;
+    }
+
+    print_req(request);
+
+    std::string content = file_handler::read_file(WEB_DIR "vr.html");
+    SimpleWeb::CaseInsensitiveMultimap headers;
+    headers.emplace("Content-Type", "text/html; charset=utf-8");
+    headers.emplace("X-Frame-Options", "DENY");
+    headers.emplace("Content-Security-Policy", "frame-ancestors 'none';");
+    response->write(content, headers);
+  }
+
+  /**
+   * @brief Everything about VR on this PC (fork): the settings, how each game's hands are held,
+   *        where the session is, and what the companion app found on the PC.
+   *
+   * Each hold carries the game's name where the host's app list has the game.
+   *
+   * @api_examples{/api/vr| GET| null}
+   */
+  void getVr(resp_https_t response, req_https_t request) {
+    if (!authenticate(response, request)) {
+      return;
+    }
+
+    print_req(request);
+
+    auto tree = vr_session::overview();
+    std::map<std::string, std::string> names;
+    for (const auto &app : proc::proc.get_apps()) {
+      if (app.source.starts_with("steam:")) {
+        names[app.source.substr(6)] = app.name;
+      }
+    }
+    for (auto &hold : tree["holds"]) {
+      const auto found = names.find(hold.value("key", ""));
+      hold["name"] = found == names.end() ? "" : found->second;
+    }
+    const auto session_app = std::to_string(tree["state"].value("appid", 0));
+    tree["state"]["name"] = names.contains(session_app) ? names[session_app] : "";
+    send_response(response, tree);
+  }
+
+  /**
+   * @brief The companion app's report on the VR session, once a second (fork).
+   *
+   * It says where the session is and what the PC has; it is handed what paired devices and the
+   * web UI have asked for since, each once, and the settings it works from.
+   *
+   * @api_examples{/api/vr/sync| POST| {"state":{"stage":"idle"},"pc":{"missing":[],"steamvr":true,"addresses":[]}}}
+   */
+  void syncVr(resp_https_t response, req_https_t request) {
+    if (!validateContentType(response, request, "application/json") || !authenticate(response, request)) {
+      return;
+    }
+    // Not logged: it comes every second.
+    if (auto body = json_body(response, request)) {
+      send_response(response, vr_session::sync(*body));
+    }
+  }
+
+  /**
+   * @brief Change the VR settings (fork): `kit` (the folder the VR parts are in), `address` (the
+   *        one headsets connect to; empty to let the companion app choose), `glove`, `grip`.
+   *
+   * @api_examples{/api/vr/settings| POST| {"kit":"D:\\Pythia-VR"}}
+   */
+  void saveVrSettings(resp_https_t response, req_https_t request) {
+    if (!validateContentType(response, request, "application/json") || !authenticate(response, request)) {
+      return;
+    }
+
+    print_req(request);
+
+    auto body = json_body(response, request);
+    if (!body) {
+      return;
+    }
+    if (const auto wrong = vr_session::set_settings(*body); !wrong.empty()) {
+      bad_request(response, request, wrong);
+      return;
+    }
+    send_response(response, vr_session::overview());
+  }
+
+  /**
+   * @brief Set or remove how one game's hands are held (fork).
+   *
+   * `key` is a Steam app id or "default"; `right` and `left` hold pitch, yaw, roll (degrees) and
+   * x, y, z (metres), `left` being null for the mirror of the right. `"remove":true` takes the
+   * game's own hold away, so that it uses the default again.
+   *
+   * @api_examples{/api/vr/hold| POST| {"key":"418650","right":{"pitch":-2,"yaw":13.5,"roll":0,"x":0,"y":0,"z":-0.008},"left":null}}
+   */
+  void saveVrHold(resp_https_t response, req_https_t request) {
+    if (!validateContentType(response, request, "application/json") || !authenticate(response, request)) {
+      return;
+    }
+
+    print_req(request);
+
+    auto body = json_body(response, request);
+    if (!body) {
+      return;
+    }
+    if (const auto wrong = vr_session::set_hold(*body); !wrong.empty()) {
+      bad_request(response, request, wrong);
+      return;
+    }
+    send_response(response, vr_session::overview());
+  }
+
+  /**
+   * @brief End the VR session from the PC (fork).
+   *
+   * @api_examples{/api/vr/stop| POST| {}}
+   */
+  void stopVr(resp_https_t response, req_https_t request) {
+    if (!validateContentType(response, request, "application/json") || !authenticate(response, request)) {
+      return;
+    }
+
+    print_req(request);
+
+    BOOST_LOG(info) << "VR: the session was ended from the web UI"sv;
+    vr_session::device_stop();
+    nlohmann::json output_tree;
+    output_tree["status"] = true;
+    send_response(response, output_tree);
+  }
+
   /**
    * @brief Take the install requests paired clients have made (fork).
    *
@@ -2146,6 +2298,12 @@ namespace confighttp {
     server.resource["^/welcome/?$"]["GET"] = getWelcomePage;
     server.resource["^/login/?$"]["GET"] = getLoginPage;
     server.resource["^/troubleshooting/?$"]["GET"] = getTroubleshootingPage;
+    server.resource["^/vr/?$"]["GET"] = getVrPage;
+    server.resource["^/api/vr$"]["GET"] = getVr;
+    server.resource["^/api/vr/sync$"]["POST"] = syncVr;
+    server.resource["^/api/vr/settings$"]["POST"] = saveVrSettings;
+    server.resource["^/api/vr/hold$"]["POST"] = saveVrHold;
+    server.resource["^/api/vr/stop$"]["POST"] = stopVr;
     server.resource["^/api/login"]["POST"] = login;
     server.resource["^/api/pin$"]["POST"] = savePin;
     server.resource["^/api/otp$"]["POST"] = getOTP;

@@ -26,6 +26,14 @@ export const setClientPolicy = (uuid, display, muteWavelink, touchScale = 'inher
   json('./api/clients/host-policy', { uuid, display, mute_wavelink: muteWavelink, touch_scale: touchScale })
 
 export const pair = (pin, name) => json('./api/pin', { pin, name })
+
+/** VR: the settings, each game's hand hold, where the session is and what the PC has. */
+export const getVr = () => json('./api/vr')
+/** Any of kit, address, glove, grip. Answers with the whole picture again. */
+export const setVr = (change) => json('./api/vr/settings', change)
+/** { key, right, left } to set a hold, or { key, remove: true } to take a game's own away. */
+export const setVrHold = (hold) => json('./api/vr/hold', hold)
+export const endVr = () => json('./api/vr/stop', {})
 export const endStream = () => json('./api/apps/close', {})
 
 const CODEC_LABEL = { 'H.264': 'H.264', HEVC: 'HEVC', AV1: 'AV1' }

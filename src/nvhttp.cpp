@@ -41,6 +41,7 @@
 #include "utility.h"
 #include "uuid.h"
 #include "video.h"
+#include "vr_session.h"
 #include "zwpad.h"
 
 #ifdef _WIN32
@@ -1816,6 +1817,135 @@ namespace nvhttp {
     response->write(SimpleWeb::StatusCode::success_ok, body.empty() ? std::string {"{\"games\":[]}"} : body, headers);
   }
 
+  // ---- VR (fork) ---------------------------------------------------------------------------
+  // The host does not run VR itself: the companion app does, as the signed-in user. These let a
+  // paired device ask for a game in VR, see where that has got to, and set how its hands hold
+  // things. See vr_session.h.
+
+  static void write_vr_json(resp_https_t response, SimpleWeb::StatusCode code, const nlohmann::json &tree) {
+    SimpleWeb::CaseInsensitiveMultimap headers;
+    headers.emplace("Content-Type", "application/json");
+    response->close_connection_after_response = true;
+    response->write(code, tree.dump(), headers);
+  }
+
+  /// Whether the host's app list has this Steam game: only what is installed here can be started.
+  static bool is_installed_steam_app(int app_id) {
+    const auto source = "steam:" + std::to_string(app_id);
+    const auto &apps = proc::proc.get_apps();
+    return std::any_of(apps.begin(), apps.end(), [&](const auto &app) {
+      return app.source == source;
+    });
+  }
+
+  /**
+   * @brief Where the VR session on this PC is (fork), as JSON.
+   *
+   * `{"companion":true,"ready":true,"stage":"waiting","appid":418650,"ip":"10.0.0.250","port":55000,
+   * "headset":false,"game":false,"pairing":false,"message":""}`. `stage` is one of idle, preparing,
+   * waiting (the device can connect to `ip`:`port` now), starting, playing, ending, failed
+   * (`message` says why). `ready` is whether a session could be started.
+   *
+   * @api_examples{/vr| GET| null}
+   */
+  void vr(resp_https_t response, req_https_t request) {
+    print_req<SunshineHTTPS>(request);
+
+    auto named_cert_p = get_verified_cert(request);
+    if (!(named_cert_p->perm & PERM::_allow_view)) {
+      write_vr_json(response, SimpleWeb::StatusCode::client_error_forbidden, {{"ok", false}, {"message", "Permission denied"}});
+      return;
+    }
+    write_vr_json(response, SimpleWeb::StatusCode::success_ok, vr_session::device_status());
+  }
+
+  /**
+   * @brief Ask for a game to be started in VR (fork).
+   *
+   * Only a Steam game installed on this PC, and only by a device allowed to launch apps. The
+   * request waits for the companion app, which closes SteamVR, switches it to the headset's
+   * driver and starts the endpoint; `/vr` then says when the device can connect. Answers with
+   * `ok` and, when it is false, `message` for the person wearing the headset.
+   *
+   * @api_examples{/vr/start?appid=418650| GET| null}
+   */
+  void vr_start(resp_https_t response, req_https_t request) {
+    print_req<SunshineHTTPS>(request);
+
+    auto named_cert_p = get_verified_cert(request);
+    if (!(named_cert_p->perm & PERM::launch)) {
+      write_vr_json(response, SimpleWeb::StatusCode::client_error_forbidden, {{"ok", false}, {"message", "This device is not allowed to start games."}});
+      return;
+    }
+    auto args = request->parse_query_string();
+    int app_id = 0;
+    try {
+      app_id = std::stoi(get_arg(args, "appid", "0"));
+    } catch (std::exception &) {
+      app_id = 0;
+    }
+    if (app_id <= 0 || !is_installed_steam_app(app_id)) {
+      write_vr_json(response, SimpleWeb::StatusCode::client_error_not_found, {{"ok", false}, {"message", "That game is not installed on the PC."}});
+      return;
+    }
+    const auto why_not = vr_session::device_start(app_id, named_cert_p->name);
+    if (!why_not.empty()) {
+      BOOST_LOG(info) << "VR: ["sv << named_cert_p->name << "] asked for app "sv << app_id << ", which cannot be started: "sv << why_not;
+      write_vr_json(response, SimpleWeb::StatusCode::success_ok, {{"ok", false}, {"message", why_not}});
+      return;
+    }
+    BOOST_LOG(info) << "VR: ["sv << named_cert_p->name << "] asked for app "sv << app_id << " in VR; waiting for the companion app"sv;
+    write_vr_json(response, SimpleWeb::StatusCode::success_ok, {{"ok", true}});
+  }
+
+  /**
+   * @brief Ask for the VR session to be ended (fork): the game and SteamVR closed, SteamVR put back.
+   *
+   * @api_examples{/vr/stop| GET| null}
+   */
+  void vr_stop(resp_https_t response, req_https_t request) {
+    print_req<SunshineHTTPS>(request);
+
+    auto named_cert_p = get_verified_cert(request);
+    if (!(named_cert_p->perm & PERM::launch)) {
+      write_vr_json(response, SimpleWeb::StatusCode::client_error_forbidden, {{"ok", false}, {"message", "Permission denied"}});
+      return;
+    }
+    BOOST_LOG(info) << "VR: ["sv << named_cert_p->name << "] asked for the session to end"sv;
+    vr_session::device_stop();
+    write_vr_json(response, SimpleWeb::StatusCode::success_ok, {{"ok", true}});
+  }
+
+  /**
+   * @brief How the hands hold things in VR (fork): read, and changed by a device allowed to launch.
+   *
+   * Arguments name what to change: `pitch`, `yaw`, `roll` (degrees), `x`, `y`, `z` (metres) for
+   * the right hand, the same with `left.` in front for the left, `glove` (grip, fingers, hidden),
+   * `grip` (middle, fist, none) and `pause` (1 keeps the hands' buttons from the game for a few
+   * seconds, 0 gives them back). Numbers go to the game the session is running. Answers with
+   * every value, a `name=value` line each, as text.
+   *
+   * @api_examples{/vr/hands?yaw=13.5| GET| null}
+   */
+  void vr_hands(resp_https_t response, req_https_t request) {
+    print_req<SunshineHTTPS>(request);
+
+    SimpleWeb::CaseInsensitiveMultimap headers;
+    headers.emplace("Content-Type", "text/plain; charset=utf-8");
+    response->close_connection_after_response = true;
+    auto named_cert_p = get_verified_cert(request);
+    if (!(named_cert_p->perm & PERM::_allow_view)) {
+      response->write(SimpleWeb::StatusCode::client_error_forbidden, "", headers);
+      return;
+    }
+    std::map<std::string, std::string> values;
+    for (auto &[name, value] : request->parse_query_string()) {
+      values[name] = value;
+    }
+    const bool may_change = !!(named_cert_p->perm & PERM::launch);
+    response->write(SimpleWeb::StatusCode::success_ok, vr_session::device_hands(values, may_change), headers);
+  }
+
   /**
    * @brief Ask for one of those games to be installed on this PC (fork).
    * @param response The HTTP response object.
@@ -2279,6 +2409,10 @@ namespace nvhttp {
     https_server.resource["^/gamestate$"]["GET"] = gamestate;
     https_server.resource["^/library$"]["GET"] = library;
     https_server.resource["^/library/install$"]["GET"] = library_install;
+    https_server.resource["^/vr$"]["GET"] = vr;
+    https_server.resource["^/vr/start$"]["GET"] = vr_start;
+    https_server.resource["^/vr/stop$"]["GET"] = vr_stop;
+    https_server.resource["^/vr/hands$"]["GET"] = vr_hands;
     https_server.resource["^/bitrate$"]["GET"] = bitrate;
     https_server.resource["^/steamcontroller$"]["GET"] = steamcontroller;
     https_server.resource["^/actions/clipboard$"]["GET"] = getClipboard;

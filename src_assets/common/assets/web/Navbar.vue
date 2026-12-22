@@ -41,6 +41,7 @@ const ICONS = {
   settings: '<circle cx="8" cy="8" r="2.2"/><path d="M8 1.5v2M8 12.5v2M1.5 8h2M12.5 8h2M3.4 3.4l1.4 1.4M11.2 11.2l1.4 1.4M3.4 12.6l1.4-1.4M11.2 4.8l1.4-1.4"/>',
   account: '<circle cx="8" cy="5.5" r="2.8"/><path d="M2.5 14a5.5 5.5 0 0 1 11 0"/>',
   troubleshoot: '<path d="M9.5 2.2a3.3 3.3 0 0 0 4.3 4.3L7 13.3a1.5 1.5 0 0 1-2.2-2.1z"/>',
+  vr: '<path d="M2.5 5.5A1.5 1.5 0 0 1 4 4h8a1.5 1.5 0 0 1 1.5 1.5v4A1.5 1.5 0 0 1 12 11h-1.3a1.2 1.2 0 0 1-1-.6l-.5-.8a1.4 1.4 0 0 0-2.4 0l-.5.8a1.2 1.2 0 0 1-1 .6H4a1.5 1.5 0 0 1-1.5-1.5z"/>',
 }
 
 export default {
@@ -50,7 +51,7 @@ export default {
   },
   computed: {
     page() {
-      // Pages are served without an extension: /, /pin, /apps, /config, /password, /troubleshooting
+      // Pages are served without an extension: /, /pin, /apps, /vr, /config, /password, /troubleshooting
       const p = document.location.pathname.replace(/\/+$/, '').split('/').pop()
       return p === '' || p === 'index.html' ? 'home' : p.replace(/\.html$/, '')
     },
@@ -74,6 +75,7 @@ export default {
         { href: './', label: t('navbar.home'), icon: ICONS.home, active: this.page === 'home' },
         { href: './pin', label: t('fork.nav_devices'), icon: ICONS.devices, active: this.page === 'pin' },
         { href: './apps', label: t('fork.nav_apps'), icon: ICONS.apps, active: this.page === 'apps' },
+        { href: './vr', label: t('fork.nav_vr'), icon: ICONS.vr, active: this.page === 'vr' },
         { href: './config', label: t('fork.nav_settings'), icon: ICONS.settings, active: this.inSettings, sub },
         { href: './troubleshooting', label: t('navbar.troubleshoot'), icon: ICONS.troubleshoot, active: this.page === 'troubleshooting' },
       ]
