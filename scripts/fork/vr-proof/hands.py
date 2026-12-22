@@ -1,15 +1,18 @@
 """Shows or changes, while a game runs, where the "controller" sits in the hand.
 
   hands.py show
-  hands.py like touch | wrist        touch: as if the hand held an Oculus Touch. wrist: the wrist as tracked.
+  hands.py like touch | estimate | wrist
+                                     touch: as SteamVR's own pose of a hand on a Touch has it.
+                                     estimate: the same from an estimate. wrist: the wrist as tracked.
   hands.py set pitch 10 y 0.01       any of: pitch yaw roll (degrees), x y z (metres)
   hands.py add pitch 5               the same names, added to what is there
   hands.py reset                     the adjustment back to nothing ("like" is kept)
 
 With "like touch" the adjustment is in the directions of a pistol held upright: pitch tilts the barrel up,
 yaw turns it inward, roll leans it, x is toward the back of the hand, y toward the thumb, z toward the wrist.
-The values are for the right hand; the driver mirrors them for the left and reads them again a few times a
-second, so a change shows in the headset at once.
+The values are the right hand's. The left hand uses them too, mirrored, until it is given its own
+(hand_pose_left_...), which the headset's adjust window does. The driver reads them again every few frames,
+so a change shows in the headset at once.
 """
 import sys
 import openvr
@@ -17,7 +20,7 @@ import openvr
 SECTION = "driver_cloudxr"
 KEYS = {"pitch": "hand_pose_pitch", "yaw": "hand_pose_yaw", "roll": "hand_pose_roll",
         "x": "hand_pose_x", "y": "hand_pose_y", "z": "hand_pose_z"}
-LIKE = {"wrist": 0, "touch": 1}
+LIKE = {"wrist": 0, "estimate": 1, "touch": 2}
 
 
 def read(settings, key):

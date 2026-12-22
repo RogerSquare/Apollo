@@ -57,22 +57,28 @@ Oculus Touch controller, and draws its gun and its glove where a Touch would put
 gives SteamVR the wrist, and a wrist is not where a Touch's tracked point sits: the gun came out a
 quarter turn off, at the wrist, pointing about 40 degrees low. `driver-pythia.patch` adds:
 
-- `hand_pose_like` (1 in our copy's settings): the tracked point is placed as if the hand held a
-  Touch, from SteamVR's own figures for that controller's grip and aim.
-- `hand_pose_pitch`, `_yaw`, `_roll` (degrees) and `hand_pose_x`, `_y`, `_z` (metres): an adjustment
-  on top, about the middle of the fist. Given for the right hand, mirrored for the left, and read
-  again every few frames, so it can be changed while a game runs and the held thing follows a
-  drag on the rings Pythia draws on the hands (VR test screen, "Adjust with rings on my hands").
-- The finger skeleton is moved back by the same amount, so a hand a game draws from it stays on
-  the real hand.
+- `hand_pose_like` 2 (in our copy's settings): the tracked point is placed exactly as SteamVR's own
+  pose of a hand on a Touch has it. `build.ps1` reads that pose (seven numbers, `touch_wrist_...`)
+  from the SteamVR on this PC, so Valve's figures are not kept in this repo. 1 is the same from an
+  estimate, used when the pose file is not there (it was 14 degrees and 3 cm off SteamVR's own).
+- The game's glove stays on the game's gun: the finger skeleton is moved back by the placement, so
+  the wrist bone sits where the game expects the hand of someone holding a Touch. With nothing
+  adjusted that is also where the real hand is.
+- `hand_pose_pitch`, `_yaw`, `_roll` (degrees) and `hand_pose_x`, `_y`, `_z` (metres): the wearer's
+  adjustment on top, about the middle of the controller's grip. The right hand's; the left hand
+  uses them mirrored until it has its own (`hand_pose_left_...`). Read again every few frames, so
+  the held thing follows a drag in Pythia's adjust window.
+- `hand_inputs_paused_until`: until that time (seconds since 1970) the hands give the game no
+  trigger, grip or menu. Pythia's adjust window keeps moving it on while it is open, so the pinches
+  that work the window are not shots; it runs out by itself if the headset goes away.
 
-`hands.py` shows and changes these while SteamVR runs (`hands.py set pitch 10`). It needs the
+`hands.py` shows and changes the numbers while SteamVR runs (`hands.py set pitch 10`). It needs the
 OpenVR bindings for Python (`pip install --target <folder> openvr`, then `PYTHONPATH=<folder>`).
 
 `test-receiver.py` is the small program the headset's VR test screen talks to on TCP 47995: it
 keeps Pythia's test readings in files beside itself, and its second door (`/pythia-hands`) takes
-the six numbers from that screen's steppers and from the rings and hands them to the driver,
-within limits, keeping its line to SteamVR open for ten seconds so a drag's many changes are quick. It
+both hands' numbers and the pause from the adjust window and hands them to the driver, within
+limits, keeping its line to SteamVR open for ten seconds so a drag's many changes are quick. It
 never starts SteamVR. Plain text over the home network, no sign-in: for the owner's tests only,
 not for Pythia Host. It needs the same OpenVR bindings.
 

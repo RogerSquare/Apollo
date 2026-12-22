@@ -1,8 +1,16 @@
 diff --git a/driver_cloudxr/HandDriver.cpp b/driver_cloudxr/HandDriver.cpp
-index 7d16c66..ad82595 100644
+index 7d16c66..9583019 100644
 --- a/driver_cloudxr/HandDriver.cpp
 +++ b/driver_cloudxr/HandDriver.cpp
-@@ -420,6 +420,7 @@ namespace {
+@@ -21,6 +21,7 @@
+ // SOFTWARE.
+ 
+ #include "pch.h"
++#include <ctime>
+ 
+ #include "HandDriver.h"
+ #include "Tracing.h"
+@@ -420,6 +421,7 @@ namespace {
                          pose.vecAngularVelocity[2] = velocity.angularVelocity.z;
                      }
  
@@ -10,23 +18,25 @@ index 7d16c66..ad82595 100644
                      DirectX::XMVECTOR position, orientation, scale;
                      DirectX::XMMatrixDecompose(&scale, &orientation, &position, m_poseOffset);
                      pose.vecDriverFromHeadTranslation[0] = DirectX::XMVectorGetX(position);
-@@ -561,6 +562,42 @@ namespace {
+@@ -561,6 +563,44 @@ namespace {
                          StorePose(transforms[i], openvrPose);
                      }
  
 +                    // Pythia: the skeleton hangs from the device's pose, and the pose offset moves that pose away
-+                    // from the wrist. Undo the offset in the skeleton, so that a hand a game draws from it stays on
-+                    // the real hand and only the held thing moves. The turn goes into the root bone; the shift goes
-+                    // into the bones that hang from the root (the wrist and the five helper bones), because not
-+                    // every game uses a root bone's position.
++                    // from the wrist. Undo the base placement in the skeleton (not the wearer's own adjustment on
++                    // top of it): the wrist bone then sits, relative to the device's pose, exactly where the game
++                    // expects the hand of someone holding that controller, so the game's glove stays on the
++                    // game's gun. With nothing adjusted that is also where the real hand is. The turn goes into
++                    // the root bone; the shift goes into the bones that hang from the root (the wrist and the
++                    // five helper bones), because not every game uses a root bone's position.
 +                    {
 +                        XMVECTOR offsetScale, offsetOrientation, offsetPosition;
-+                        XMMatrixDecompose(&offsetScale, &offsetOrientation, &offsetPosition, m_poseOffset);
++                        XMMatrixDecompose(&offsetScale, &offsetOrientation, &offsetPosition, m_poseBase);
 +                        auto& root = transforms[BoneRoot];
 +                        const XMVECTOR rootOrientation =
 +                            XMVectorSet(root.orientation.x, root.orientation.y, root.orientation.z, root.orientation.w);
 +
-+                        // "First the root as it was, then the offset's turn undone."
++                        // "First the root as it was, then the base's turn undone."
 +                        const XMVECTOR orientation =
 +                            XMQuaternionMultiply(rootOrientation, XMQuaternionInverse(offsetOrientation));
 +                        root.orientation = {XMVectorGetW(orientation),
@@ -34,7 +44,7 @@ index 7d16c66..ad82595 100644
 +                                            XMVectorGetY(orientation),
 +                                            XMVectorGetZ(orientation)};
 +
-+                        // The offset's shift undone, as the root bone (as it was) sees it.
++                        // The base's shift undone, as the root bone (as it was) sees it.
 +                        const XMVECTOR shift =
 +                            XMVector3Rotate(XMVectorNegate(offsetPosition), XMQuaternionInverse(rootOrientation));
 +                        const uint32_t hangingFromRoot[] = {BoneWrist,
@@ -53,22 +63,41 @@ index 7d16c66..ad82595 100644
                      vr::VRDriverInput()->UpdateSkeletonComponent(m_components[ComponentSkeleton],
                                                                   vr::VRSkeletalMotionRange_WithController,
                                                                   transforms,
-@@ -797,7 +834,71 @@ namespace {
+@@ -605,8 +645,10 @@ namespace {
+                                    TLArg(isLeft ? "Left" : "Right", "Role"),
+                                    TLArg(time, "Time"));
+ 
+-            if (m_ready && m_isYieldingToController) {
++            if (m_ready && (m_isYieldingToController || m_inputsPaused)) {
+                 // Release all inputs while the controller has priority.
++                // Pythia: and while the wearer is adjusting how the hand holds things ("hand_inputs_paused_until"):
++                // the pinches that work the adjustment must not also pull the game's trigger.
+                 vr::VRDriverInput()->UpdateScalarComponent(m_components[ComponentIndexPinch], 0.f, 0.0);
+                 vr::VRDriverInput()->UpdateScalarComponent(m_components[ComponentGrip], 0.f, 0.0);
+                 if (isLeft) {
+@@ -797,7 +839,128 @@ namespace {
          bool m_isActive = false;
          bool m_isYieldingToController = false;
  
 +        // Pythia: where the "controller" sits in the hand. SteamVR is given the wrist, and a wrist does not lie
 +        // the way a game expects a held controller to lie. A game with no bindings for bare hands is told by
-+        // SteamVR that the hand is an Oculus Touch controller, and draws its gun where a Touch would put it.
++        // SteamVR that the hand is an Oculus Touch controller, and draws its gun and its glove for a Touch.
 +        //
-+        //   hand_pose_like   0: the wrist as tracked (as upstream). 1: as if the hand held a Touch controller.
-+        //   hand_pose_pitch, _yaw, _roll (degrees) and hand_pose_x, _y, _z (metres): an adjustment on top.
++        //   hand_pose_like   0: the wrist as tracked (as upstream).
++        //                    1: as if the hand held a Touch, from an estimate of where a fist's middle is.
++        //                    2: the same from SteamVR's own pose of a hand on a Touch ("touch_wrist_..." below,
++        //                       which the build reads from the SteamVR on this PC). Falls back to 1 without it.
++        //   hand_pose_pitch, _yaw, _roll (degrees) and hand_pose_x, _y, _z (metres): the wearer's adjustment on
++        //                    top, about the middle of the controller's grip, in the directions of a pistol held
++        //                    upright: pitch tilts the barrel up, yaw turns it inward, x is toward the back of the
++        //                    hand, y toward the thumb, z toward the wrist. Given as the right hand has them.
++        //   hand_pose_left_pitch and so on: the left hand's own numbers (in the same right-hand terms). Until
++        //                    they are set, the left hand uses the right hand's.
++        //   hand_inputs_paused_until   while the wearer is adjusting: no trigger, grip or menu from the hands
++        //                    until this time (seconds since 1970). Whoever sets it keeps moving it on.
 +        //
-+        // With "like" 1 the adjustment turns the held thing about the middle of the fist, in the directions of a
-+        // pistol held upright: pitch tilts the barrel up, yaw turns it inward, x is toward the back of the hand,
-+        // y toward the thumb, z toward the wrist. With "like" 0 it is applied to the wrist as it is. Everything
-+        // is given for the right hand and mirrored for the left, and read again every few frames, so it can
-+        // be changed while playing and the held thing follows a drag.
++        // Everything is worked out for the right hand and mirrored for the left, and read again every few
++        // frames, so it can be changed while playing and the held thing follows a drag.
 +        void UpdatePoseOffset() {
 +            if (m_poseOffsetCountdown-- > 0) {
 +                return;
@@ -76,51 +105,101 @@ index 7d16c66..ad82595 100644
 +            m_poseOffsetCountdown = 5;
 +
 +            using namespace DirectX;
++            const bool isLeft = m_role == vr::TrackedControllerRole_LeftHand;
 +
-+            const auto get = [](const char* key) {
++            const auto setting = [](const std::string& key, float& value) {
 +                vr::EVRSettingsError error = vr::VRSettingsError_None;
-+                const float value = vr::VRSettings()->GetFloat("driver_cloudxr", key, &error);
-+                return error == vr::VRSettingsError_None ? value : 0.f;
++                const float read = vr::VRSettings()->GetFloat("driver_cloudxr", key.c_str(), &error);
++                if (error != vr::VRSettingsError_None) {
++                    return false;
++                }
++                value = read;
++                return true;
++            };
++            const auto get = [&](const char* name) {
++                float value = 0.f;
++                if (!isLeft || !setting(std::string("hand_pose_left_") + name, value)) {
++                    setting(std::string("hand_pose_") + name, value);
++                }
++                return value;
 +            };
 +
-+            // A placement: "a point given in the inner frame, where is it in the outer one". Right hand as
-+            // written, left hand mirrored.
-+            const float side = m_role == vr::TrackedControllerRole_LeftHand ? -1.f : 1.f;
-+            const auto place = [side](float pitch, float yaw, float roll, float x, float y, float z) {
++            {
++                // A time (seconds since 1970), not a switch: a headset that goes away in the middle of an
++                // adjustment cannot leave the hands without their trigger.
++                vr::EVRSettingsError error = vr::VRSettingsError_None;
++                const int32_t until =
++                    vr::VRSettings()->GetInt32("driver_cloudxr", "hand_inputs_paused_until", &error);
++                m_inputsPaused =
++                    error == vr::VRSettingsError_None && static_cast<long long>(until) > static_cast<long long>(std::time(nullptr));
++            }
++
++            // A placement: "a point given in the inner frame, where is it in the outer one".
++            const auto place = [](float pitch, float yaw, float roll, float x, float y, float z) {
 +                return XMMatrixAffineTransformation(
 +                    g_XMOne,
 +                    XMVectorZero(),
-+                    XMQuaternionRotationRollPitchYaw(DEG_TO_RAD(pitch), DEG_TO_RAD(yaw) * side, DEG_TO_RAD(roll) * side),
-+                    XMVectorSet(x * side, y, z, 0.f));
++                    XMQuaternionRotationRollPitchYaw(DEG_TO_RAD(pitch), DEG_TO_RAD(yaw), DEG_TO_RAD(roll)),
++                    XMVectorSet(x, y, z, 0.f));
++            };
++            // The same placement on the other hand.
++            const auto mirrored = [](const XMMATRIX& placement) {
++                const XMMATRIX flip = XMMatrixScaling(-1.f, 1.f, 1.f);
++                return XMMatrixMultiply(XMMatrixMultiply(flip, placement), flip);
 +            };
 +
-+            const XMMATRIX adjust = place(get("hand_pose_pitch"),
-+                                          get("hand_pose_yaw"),
-+                                          get("hand_pose_roll"),
-+                                          get("hand_pose_x"),
-+                                          get("hand_pose_y"),
-+                                          get("hand_pose_z"));
++            const XMMATRIX adjust =
++                place(get("pitch"), get("yaw"), get("roll"), get("x"), get("y"), get("z"));
 +
 +            vr::EVRSettingsError error = vr::VRSettingsError_None;
-+            const int32_t like = vr::VRSettings()->GetInt32("driver_cloudxr", "hand_pose_like", &error);
-+            if (error != vr::VRSettingsError_None || like != 1) {
-+                m_poseOffset = adjust;
++            int32_t like = vr::VRSettings()->GetInt32("driver_cloudxr", "hand_pose_like", &error);
++            if (error != vr::VRSettingsError_None || like < 1 || like > 2) {
++                // The wrist as it is, moved by the adjustment alone.
++                m_poseBase = XMMatrixIdentity();
++                m_poseOffset = isLeft ? mirrored(adjust) : adjust;
 +                return;
 +            }
 +
-+            // The middle of the fist, with the axes of a pistol held upright (right, toward the thumb, toward
-+            // the wrist), seen from the wrist: 7 cm toward the fingers, 2.5 cm toward the palm.
-+            const XMMATRIX fist = place(0.f, 0.f, 90.f, 0.f, -0.025f, -0.07f);
++            // The frame the adjustment works in, seen from the controller's tracked point: at the middle of a
++            // Touch's grip, pointing where it points. SteamVR's own figures (openxr_grip, openxr_aim).
++            const XMMATRIX grip = place(-39.4f, 0.f, 0.f, -0.007f, -0.00182941f, 0.1019482f);
 +
-+            // The same thing on a Touch controller, seen from the point games use: SteamVR's own figures for
-+            // where its grip is (openxr_grip) and which way it points (openxr_aim).
-+            const XMMATRIX touch = place(-39.4f, 0.f, 0.f, -0.007f, -0.00182941f, 0.1019482f);
++            // The base: the controller's tracked point, seen from the wrist.
++            XMMATRIX base;
++            float p[3], q[4];
++            if (like == 2 && setting("touch_wrist_px", p[0]) && setting("touch_wrist_py", p[1]) &&
++                setting("touch_wrist_pz", p[2]) && setting("touch_wrist_qx", q[0]) &&
++                setting("touch_wrist_qy", q[1]) && setting("touch_wrist_qz", q[2]) &&
++                setting("touch_wrist_qw", q[3])) {
++                // SteamVR's pose says where the wrist bone is, seen from the controller. This driver's wrist
++                // bone sits on the tracked wrist, turned by its root bone's turn (the "magic root transform"
++                // above, after the axis swap that every bone gets). Controller -> wrist bone -> wrist.
++                const XMMATRIX wristBone = XMMatrixAffineTransformation(
++                    g_XMOne, XMVectorZero(), XMQuaternionNormalize(XMVectorSet(q[0], q[1], q[2], q[3])),
++                    XMVectorSet(p[0], p[1], p[2], 0.f));
++                const XMVECTOR magic =
++                    XMQuaternionRotationRollPitchYaw(DEG_TO_RAD(90.f), DEG_TO_RAD(180.f), DEG_TO_RAD(0.f));
++                const XMMATRIX rootTurn = XMMatrixRotationQuaternion(
++                    XMVectorSet(XMVectorGetZ(magic), XMVectorGetY(magic), -XMVectorGetX(magic), XMVectorGetW(magic)));
++                base = XMMatrixMultiply(XMMatrixInverse(nullptr, wristBone), rootTurn);
++            } else {
++                // An estimate: the middle of the fist is 7 cm ahead of the wrist and 2.5 cm toward the palm,
++                // and a pistol held upright in it points along the hand.
++                const XMMATRIX fist = place(0.f, 0.f, 90.f, 0.f, -0.025f, -0.07f);
++                base = XMMatrixMultiply(XMMatrixInverse(nullptr, grip), fist);
++            }
 +
-+            // Controller point -> middle of the fist -> adjusted -> wrist.
-+            m_poseOffset = XMMatrixMultiply(XMMatrixMultiply(XMMatrixInverse(nullptr, touch), adjust), fist);
++            // Controller point -> the grip's frame -> adjusted -> back -> wrist.
++            const XMMATRIX offset = XMMatrixMultiply(
++                XMMatrixMultiply(XMMatrixMultiply(XMMatrixInverse(nullptr, grip), adjust), grip), base);
++            m_poseBase = isLeft ? mirrored(base) : base;
++            m_poseOffset = isLeft ? mirrored(offset) : offset;
 +        }
 +
          DirectX::XMMATRIX m_poseOffset = DirectX::XMMatrixIdentity();
++        // The part of the offset that is the placement itself, without the wearer's adjustment.
++        DirectX::XMMATRIX m_poseBase = DirectX::XMMatrixIdentity();
++        bool m_inputsPaused = false;
 +        int m_poseOffsetCountdown = 0;
      };
  } // namespace

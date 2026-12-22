@@ -205,6 +205,47 @@ Copy-Item $built $driver -Recurse
 $driverBin = Join-Path $driver "bin\win64"
 if (-not (Test-Path $driverBin)) { throw "The built driver has no bin\win64 folder" }
 Get-ChildItem (Join-Path $unpacked "runtime") -File | Where-Object Extension -ne ".lib" | Copy-Item -Destination $driverBin -Force
+# Where the wrist of a hand holding a Touch controller is, seen from the controller's tracked point: the
+# first pose in SteamVR's own file of hand poses for that controller. Read from the SteamVR on this PC, so
+# Valve's figures are not kept in this repo. Seven numbers as text, or nothing when the file is not there.
+function Get-TouchWristPose {
+    $pathsFile = Join-Path $env:LOCALAPPDATA "openvr\openvrpaths.vrpath"
+    if (-not (Test-Path $pathsFile)) { return $null }
+    $runtime = @((Get-Content $pathsFile -Raw | ConvertFrom-Json).runtime)[0]
+    if (-not $runtime) { return $null }
+    $file = Join-Path $runtime "drivers\oculus\resources\anims\touch_poses_right.glb"
+    if (-not (Test-Path $file)) { return $null }
+    $bytes = [IO.File]::ReadAllBytes($file)
+    if ($bytes.Length -lt 28 -or [Text.Encoding]::ASCII.GetString($bytes, 0, 4) -ne "glTF") { return $null }
+    $jsonLength = [BitConverter]::ToUInt32($bytes, 12)
+    $doc = [Text.Encoding]::UTF8.GetString($bytes, 20, $jsonLength) | ConvertFrom-Json
+    $binary = 20 + $jsonLength + 8
+    $nodes = @($doc.nodes)
+    $wrist = -1
+    for ($i = 0; $i -lt $nodes.Count; $i++) { if ($nodes[$i].name -eq "REF:wrist_r") { $wrist = $i } }
+    $animation = @($doc.animations)[0]
+    if ($wrist -lt 0 -or -not $animation) { return $null }
+    $read = {
+        param([string]$what, [int]$count)
+        $channel = @($animation.channels) | Where-Object { $_.target.node -eq $wrist -and $_.target.path -eq $what } | Select-Object -First 1
+        if (-not $channel) { return }
+        $accessor = @($doc.accessors)[@($animation.samplers)[$channel.sampler].output]
+        $view = @($doc.bufferViews)[$accessor.bufferView]
+        $at = $binary + [int]$view.byteOffset + [int]$accessor.byteOffset
+        0..($count - 1) | ForEach-Object { [BitConverter]::ToSingle($bytes, $at + 4 * $_) }
+    }
+    $p = @(& $read "translation" 3)
+    $q = @(& $read "rotation" 4)
+    if ($p.Count -ne 3 -or $q.Count -ne 4) { return $null }
+    # The file looks down +z and a driver's bones look down -z: half a turn about y, for place and turn.
+    $values = [ordered]@{ px = -$p[0]; py = $p[1]; pz = -$p[2]; qx = $q[2]; qy = $q[3]; qz = -$q[0]; qw = -$q[1] }
+    $out = [ordered]@{}
+    foreach ($name in $values.Keys) {
+        $out[$name] = ([double]$values[$name]).ToString("0.000000", [Globalization.CultureInfo]::InvariantCulture)
+    }
+    return $out
+}
+
 # The driver's own defaults, in our copy of it: SteamVR's settings file is not touched.
 $defaults = Join-Path $driver "resources\settings\default.vrsettings"
 if (-not (Test-Path $defaults)) { throw "The built driver has no resources\settings\default.vrsettings" }
@@ -225,11 +266,16 @@ if ($HandTracking) {
     $text = [IO.File]::ReadAllText($defaults)
     $last = '"running_start": 1'
     if (-not $text.Contains($last)) { throw "default.vrsettings no longer has ${last}: the driver changed, look at it again" }
-    # hand_pose_like 1: the "controller" sits in the hand the way an Oculus Touch would, which is what SteamVR
-    # tells a game without bindings for bare hands that it is holding.
-    [IO.File]::WriteAllText($defaults, $text.Replace($last, "$last,`r`n    `"prefer_hands`": true,`r`n    `"hand_pose_like`": 1"))
+    # A game without bindings for bare hands is told by SteamVR that each hand is an Oculus Touch, and draws
+    # its gun and glove for one. hand_pose_like 2: the "controller" sits in the hand exactly as SteamVR's own
+    # pose of a hand on a Touch has it; the numbers are read here from the SteamVR on this PC. Without that
+    # file, hand_pose_like 1: the same from an estimate.
+    $pose = Get-TouchWristPose
+    $added = "$last,`r`n    `"prefer_hands`": true,`r`n    `"hand_pose_like`": $(if ($pose) { 2 } else { 1 })"
+    if ($pose) { foreach ($name in $pose.Keys) { $added += ",`r`n    `"touch_wrist_$name`": $($pose[$name])" } }
+    [IO.File]::WriteAllText($defaults, $text.Replace($last, $added))
 }
-$notes.Add("driver built: $driver (runtime $($nvidia.Runtime.Version) beside it, hand tracking $(if ($HandTracking) { 'on, hands stay in control' } else { 'as shipped, off' }), refresh rate $(if ($RefreshRate -gt 0) { "held at $RefreshRate Hz" } else { 'guessed' }))")
+$notes.Add("driver built: $driver (runtime $($nvidia.Runtime.Version) beside it, hand tracking $(if ($HandTracking) { "on, hands stay in control, held as $(if ($pose) { 'SteamVR poses a hand on a Touch' } else { 'an estimate of a hand on a Touch' })" } else { 'as shipped, off' }), refresh rate $(if ($RefreshRate -gt 0) { "held at $RefreshRate Hz" } else { 'guessed' }))")
 
 $notes | Set-Content (Join-Path $Root "built.txt")
 $notes | ForEach-Object { Write-Host $_ }

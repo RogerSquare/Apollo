@@ -6,15 +6,22 @@ Two doors, everything else is refused:
 
   POST /pythia-log     a small text body: a test reading. Kept in log.txt (every reading, newest
                        last) and latest.txt (the last one alone).
-  GET  /pythia-hands   where the "controller" sits in a bare hand, as SteamVR's driver has it now.
-  POST /pythia-hands   the same numbers, changed: lines of name=value (like, pitch, yaw, roll in
-                       degrees, x, y, z in metres). Kept within limits. Answers with the numbers as
-                       they now are. Needs SteamVR running and the OpenVR bindings on PYTHONPATH.
+  GET  /pythia-hands   where the "controller" sits in each bare hand, as SteamVR's driver has it now.
+  POST /pythia-hands   the same numbers, changed: lines of name=value. pitch, yaw, roll (degrees) and
+                       x, y, z (metres) are the right hand's; with "left." in front, the left hand's
+                       own (given in the same right-hand terms; until set, the left uses the right's).
+                       like=touch|estimate|wrist chooses the placement the numbers adjust.
+                       pause=1 keeps the hands' trigger, grip and menu from the game for the next
+                       eight seconds (the headset repeats it while its adjust window is open);
+                       pause=0 gives them back at once. All numbers are kept within limits. Answers
+                       with everything as it now is. Needs SteamVR running and the OpenVR bindings on
+                       PYTHONPATH.
 """
 import datetime
 import os
 import sys
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -24,7 +31,8 @@ LIMIT = 64 * 1024
 SECTION = "driver_cloudxr"
 TURNS = {"pitch": 89.0, "yaw": 180.0, "roll": 180.0}        # degrees, either way
 SHIFTS = {"x": 0.15, "y": 0.15, "z": 0.15}                  # metres, either way
-LIKE = {"wrist": 0, "touch": 1}
+LIKE = {"wrist": 0, "estimate": 1, "touch": 2}             # touch: SteamVR's own pose of a hand on a Touch
+PAUSE_SECONDS = 8
 ONE_AT_A_TIME = threading.Lock()
 
 
@@ -133,31 +141,48 @@ def hands(body):
         try:
             for line in (body or "").splitlines():
                 name, _, value = line.strip().partition("=")
+                key = "hand_pose_left_" if name.startswith("left.") else "hand_pose_"
+                plain = name[5:] if name.startswith("left.") else name
                 try:
                     if name == "like" and value in LIKE:
                         settings.setInt32(SECTION, "hand_pose_like", LIKE[value])
-                    elif name in TURNS or name in SHIFTS:
-                        most = TURNS.get(name) or SHIFTS[name]
+                    elif name == "pause":
+                        # A time, not a switch: if the headset goes away, the pause ends by itself.
+                        until = int(time.time()) + PAUSE_SECONDS if value == "1" else 0
+                        settings.setInt32(SECTION, "hand_inputs_paused_until", until)
+                    elif plain in TURNS or plain in SHIFTS:
+                        most = TURNS.get(plain) or SHIFTS[plain]
                         number = float(value)
                         if number != number:        # not a number
                             continue
-                        settings.setFloat(SECTION, "hand_pose_" + name, max(-most, min(most, number)))
+                        settings.setFloat(SECTION, key + plain, max(-most, min(most, number)))
                 except ValueError:
                     continue
 
-            def read(name):
+            def read(name, left=False):
+                if left:
+                    try:
+                        return settings.getFloat(SECTION, "hand_pose_left_" + name)
+                    except Exception:
+                        pass
                 try:
                     return settings.getFloat(SECTION, "hand_pose_" + name)
                 except Exception:
                     return 0.0
 
-            try:
-                like = settings.getInt32(SECTION, "hand_pose_like")
-            except Exception:
-                like = 0
+            def whole(key):
+                try:
+                    return settings.getInt32(SECTION, key)
+                except Exception:
+                    return 0
+
+            like = whole("hand_pose_like")
             words = next((word for word, number in LIKE.items() if number == like), "wrist")
-            return 200, "\n".join(["like=" + words] + ["%s=%.4f" % (name, read(name))
-                                                        for name in list(TURNS) + list(SHIFTS)])
+            names = list(TURNS) + list(SHIFTS)
+            return 200, "\n".join(["like=" + words]
+                                  + ["%s=%.4f" % (name, read(name)) for name in names]
+                                  + ["left.%s=%.4f" % (name, read(name, left=True)) for name in names]
+                                  + ["pause=%d" % (1 if whole("hand_inputs_paused_until") > time.time() else 0)])
         except Exception as error:
             # SteamVR went away while the line was open: drop the line, the next request opens a new one.
             SteamVR.is_open = False
