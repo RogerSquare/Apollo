@@ -1,0 +1,36 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    The Pythia VR endpoint: Apple's StreamingSession classes for the session protocol, pairing,
+    discovery and CloudXR (MIT; copied into apple\ by build.ps1, from the pinned checkout) with our
+    own PythiaVrEndpoint.cs in place of the sample's window. NVIDIA's files are not needed to build,
+    only to run: they sit beside the built program.
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net472</TargetFramework>
+    <!-- No window is made. Apple's files name WPF namespaces, so its assemblies are referenced. -->
+    <UseWPF>true</UseWPF>
+    <PlatformTarget>x64</PlatformTarget>
+    <RootNamespace>FoveatedStreaming.WindowsSample</RootNamespace>
+    <AssemblyName>PythiaVrEndpoint</AssemblyName>
+    <StartupObject>FoveatedStreaming.WindowsSample.EndpointProgram</StartupObject>
+    <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
+    <LangVersion>latest</LangVersion>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <NoWarn>$(NoWarn);CS0168;CS0649;CS0414;CS4014;CS1998;NU1701</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="PythiaVrEndpoint.cs" />
+    <Compile Include="apple\*.cs" />
+    <Reference Include="System.Net.Http" />
+    <PackageReference Include="Makaretu.Dns.Multicast.New" Version="0.38.0" />
+    <PackageReference Include="Makaretu.Dns.New" Version="3.1.2" />
+    <PackageReference Include="Newtonsoft.Json" Version="13.0.3" />
+    <PackageReference Include="QRCoder" Version="1.6.0" />
+    <PackageReference Include="System.Reactive" Version="5.0.0" />
+    <PackageReference Include="Common.Logging" Version="3.4.1" />
+  </ItemGroup>
+</Project>

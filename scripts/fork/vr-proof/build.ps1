@@ -35,6 +35,8 @@ param(
     [int]$RefreshRate = 90,
     # Rebuild the driver and nothing else: for when the endpoint is running and its files are in use.
     [switch]$DriverOnly,
+    # Build our windowless endpoint and nothing else. It can be built while the sample's is running.
+    [switch]$HeadlessOnly,
     [switch]$AcceptNvidiaLicense
 )
 
@@ -82,8 +84,51 @@ function Get-Source([string]$Name, [string]$Url, [string]$Commit, [switch]$Submo
     $dir
 }
 
-# ---- Apple's Windows endpoint ---------------------------------------------------------------
+# ---- the Pythia VR endpoint: Apple's classes, without the window -------------------------------
 $endpoint = Join-Path $Root "endpoint"
+
+# Apple's sample is a window with a Start button, which nothing but a person can press. Its session,
+# pairing, discovery and CloudXR classes are separate from the window; ours (endpoint\PythiaVrEndpoint.cs)
+# takes the place of the one class that tied them to it, so that Pythia Host can run the endpoint.
+function Build-PythiaEndpoint([string]$Sample) {
+    $from = Join-Path $Sample "StreamingSession-WindowsApp"
+    $dir = Join-Path $work "pythia-endpoint-src"
+    if (Test-Path $dir) { Remove-Item $dir -Recurse -Force }
+    New-Item -ItemType Directory -Force (Join-Path $dir "apple") | Out-Null
+    foreach ($file in "SessionManagementConnection.cs", "CloudXRConnection.cs", "BonjourConnection.cs", "NvCloudXR.cs",
+                      "ProcessJobObject.cs", "tcpMessageClasses.cs", "LogBuffer.cs", "FileLogBuffer.cs") {
+        Copy-Item (Join-Path $from $file) (Join-Path $dir "apple\$file")
+    }
+    Copy-Item (Join-Path $PSScriptRoot "endpoint\PythiaVrEndpoint.cs"), (Join-Path $PSScriptRoot "endpoint\PythiaVrEndpoint.csproj") $dir
+    # One change to our copy of Apple's files: a dropped connection opened a message box, on the very task
+    # that listens for the next connection. With no window and nobody at the PC, the endpoint would wait
+    # for that box to be closed for ever. Whoever runs the endpoint has already been told of the drop.
+    $path = Join-Path $dir "apple\SessionManagementConnection.cs"
+    $text = [IO.File]::ReadAllText($path)
+    $box = [regex]'MessageBox\.Show\([\s\S]*?MessageBoxImage\.Error\);'
+    if ($box.Matches($text).Count -ne 1) { throw "SessionManagementConnection.cs no longer has its one message box: the sample changed, look at it again" }
+    [IO.File]::WriteAllText($path, $box.Replace($text, '/* Pythia: no message box. Nobody is there to close it. */'), (New-Object Text.UTF8Encoding $true))
+    $out = Join-Path $work "pythia-endpoint-out"
+    Invoke-Checked "building the windowless endpoint" {
+        dotnet build (Join-Path $dir "PythiaVrEndpoint.csproj") -c Release -o $out --nologo -v quiet
+    }
+    New-Item -ItemType Directory -Force $endpoint | Out-Null
+    # It goes beside the sample's program, where NVIDIA's files are. The libraries are the same ones the
+    # sample uses: one already there (and maybe in use) is left alone.
+    Get-ChildItem $out -File | ForEach-Object {
+        $to = Join-Path $endpoint $_.Name
+        if ($_.Name -like "PythiaVrEndpoint.*" -or -not (Test-Path $to)) { Copy-Item $_.FullName $to -Force }
+    }
+    $notes.Add("windowless endpoint built: " + (Join-Path $endpoint "PythiaVrEndpoint.exe"))
+}
+
+if ($HeadlessOnly) {
+    Build-PythiaEndpoint (Get-Source "StreamingSession" $pins.StreamingSession.Url $pins.StreamingSession.Commit)
+    $notes | ForEach-Object { Write-Host $_ }
+    return
+}
+
+# ---- Apple's Windows endpoint, as a window: for looking at, and for comparison ------------------
 if (-not $DriverOnly) {
 $sample = Get-Source "StreamingSession" $pins.StreamingSession.Url $pins.StreamingSession.Commit
 $endpointSrc = Join-Path $work "endpoint-src"
@@ -115,6 +160,7 @@ New-Item -ItemType Directory -Force $endpoint | Out-Null
 # Only the built program is replaced: NVIDIA's files from an earlier run stay where they are.
 Copy-Item (Join-Path $endpointBuild "*") $endpoint -Recurse -Force
 $notes.Add("endpoint built: " + (Join-Path $endpoint "FoveatedStreamingSample.exe"))
+Build-PythiaEndpoint $sample
 }
 
 if ($DriverOnly -and -not $AcceptNvidiaLicense) { throw "-DriverOnly needs -AcceptNvidiaLicense: the driver is built on NVIDIA's SDK" }
