@@ -1,0 +1,9 @@
+D:\Pythia-VR\build\pythia-stats-out\PythiaVrStats.exe.config
+D:\Pythia-VR\build\pythia-stats-out\PythiaVrStats.exe
+D:\Pythia-VR\build\pythia-stats-out\PythiaVrStats.pdb
+C:\Users\RogerSquare\Documents\opencode\apollo\scripts\fork\vr-proof\stats\obj\Release\PythiaVrStats.csproj.AssemblyReference.cache
+C:\Users\RogerSquare\Documents\opencode\apollo\scripts\fork\vr-proof\stats\obj\Release\PythiaVrStats.GeneratedMSBuildEditorConfig.editorconfig
+C:\Users\RogerSquare\Documents\opencode\apollo\scripts\fork\vr-proof\stats\obj\Release\PythiaVrStats.csproj.CoreCompileInputs.cache
+C:\Users\RogerSquare\Documents\opencode\apollo\scripts\fork\vr-proof\stats\obj\Release\PythiaVrStats.sourcelink.json
+C:\Users\RogerSquare\Documents\opencode\apollo\scripts\fork\vr-proof\stats\obj\Release\PythiaVrStats.exe
+C:\Users\RogerSquare\Documents\opencode\apollo\scripts\fork\vr-proof\stats\obj\Release\PythiaVrStats.pdb

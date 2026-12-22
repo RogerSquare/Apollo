@@ -126,8 +126,21 @@ function Build-PythiaEndpoint([string]$Sample) {
     $notes.Add("windowless endpoint built: " + (Join-Path $endpoint "PythiaVrEndpoint.exe"))
 }
 
+# The game's own frame rate, for the headset's panel: a small program that asks SteamVR (stats\PythiaVrStats.cs).
+# Ours alone; it loads SteamVR's library from the SteamVR on the PC when it runs.
+function Build-PythiaStats {
+    $out = Join-Path $work "pythia-stats-out"
+    Invoke-Checked "building the VR numbers program" {
+        dotnet build (Join-Path $PSScriptRoot "stats\PythiaVrStats.csproj") -c Release -o $out --nologo -v quiet
+    }
+    New-Item -ItemType Directory -Force $endpoint | Out-Null
+    Get-ChildItem $out -File -Filter "PythiaVrStats.*" | ForEach-Object { Copy-Item $_.FullName (Join-Path $endpoint $_.Name) -Force }
+    $notes.Add("VR numbers program built: " + (Join-Path $endpoint "PythiaVrStats.exe"))
+}
+
 if ($HeadlessOnly) {
     Build-PythiaEndpoint (Get-Source "StreamingSession" $pins.StreamingSession.Url $pins.StreamingSession.Commit)
+    Build-PythiaStats
     $notes | ForEach-Object { Write-Host $_ }
     return
 }
@@ -165,6 +178,7 @@ New-Item -ItemType Directory -Force $endpoint | Out-Null
 Copy-Item (Join-Path $endpointBuild "*") $endpoint -Recurse -Force
 $notes.Add("endpoint built: " + (Join-Path $endpoint "FoveatedStreamingSample.exe"))
 Build-PythiaEndpoint $sample
+Build-PythiaStats
 }
 
 if ($DriverOnly -and -not $AcceptNvidiaLicense) { throw "-DriverOnly needs -AcceptNvidiaLicense: the driver is built on NVIDIA's SDK" }

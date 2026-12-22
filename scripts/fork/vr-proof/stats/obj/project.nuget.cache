@@ -1,0 +1,11 @@
+{
+  "version": 2,
+  "dgSpecHash": "GsSEkAzBo54=",
+  "success": true,
+  "projectFilePath": "C:\\Users\\RogerSquare\\Documents\\opencode\\apollo\\scripts\\fork\\vr-proof\\stats\\PythiaVrStats.csproj",
+  "expectedPackageFiles": [
+    "C:\\Users\\RogerSquare\\.nuget\\packages\\microsoft.netframework.referenceassemblies\\1.0.3\\microsoft.netframework.referenceassemblies.1.0.3.nupkg.sha512",
+    "C:\\Users\\RogerSquare\\.nuget\\packages\\microsoft.netframework.referenceassemblies.net472\\1.0.3\\microsoft.netframework.referenceassemblies.net472.1.0.3.nupkg.sha512"
+  ],
+  "logs": []
+}

@@ -22,6 +22,8 @@ public sealed record VrKit(string Folder)
 {
     public string Endpoint => Path.Combine(Folder, "endpoint", "PythiaVrEndpoint.exe");
     public string Driver => Path.Combine(Folder, "driver");
+    /// <summary>The program that asks SteamVR how the game is doing. A kit without it works, with fewer numbers.</summary>
+    public string Numbers => Path.Combine(Folder, "endpoint", "PythiaVrStats.exe");
 
     /// <summary>What a session cannot run without, each with the word a person is told when it is absent.</summary>
     IEnumerable<(string File, string What)> Needed()
@@ -166,13 +168,16 @@ public sealed class VrSession : IDisposable
     /// <summary>Where the headset asked from: the delay to it is measured.</summary>
     string? _headsetAddress;
     Process? _gpuWatch;
+    Process? _gameWatch;
     volatile IReadOnlyDictionary<string, double> _stats = new Dictionary<string, double>();
-    double? _gpu, _encoder, _ping;
+    double? _gpu, _encoder, _ping, _fps, _frameMs;
+    DateTime _gameNumbersAt = DateTime.MinValue;
 
     /// <summary>
     /// Numbers about the stream while a headset is connected, for the panel it shows in VR:
-    /// "gpu" and "encoder" (percent of the graphics card), "ping_ms" (to the headset and back).
-    /// The headset's own VR streaming tells an app nothing, so they come from here.
+    /// "fps" and "frame_ms" (the game's own frame rate and how long the card takes over a frame,
+    /// from SteamVR), "gpu" and "encoder" (percent of the graphics card), "ping_ms" (to the
+    /// headset and back). The headset's own VR streaming tells an app nothing, so they come from here.
     /// </summary>
     public IReadOnlyDictionary<string, double> Stats => _stats;
 
@@ -333,6 +338,62 @@ public sealed class VrSession : IDisposable
             catch (OperationCanceledException) { }
         });
         WatchGpu(watch);
+        WatchGame(kit, watch);
+    }
+
+    /// <summary>
+    /// The game's frame rate, from a small program of the kit that asks SteamVR's compositor
+    /// (scripts/fork/vr-proof/stats). It waits by itself for SteamVR to be up, follows it through
+    /// restarts, and prints a line every two seconds. A program of its own so that nothing it
+    /// does inside SteamVR's library can take this one down with it.
+    /// </summary>
+    void WatchGame(VrKit kit, CancellationToken watch)
+    {
+        try
+        {
+            var library = _files.Runtime is string runtime ? Path.Combine(runtime, "bin", "win64", "openvr_api.dll") : null;
+            if (library == null || !File.Exists(library) || !File.Exists(kit.Numbers)) return;
+            var start = new ProcessStartInfo(kit.Numbers)
+            {
+                WorkingDirectory = Path.GetDirectoryName(kit.Numbers)!,
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                RedirectStandardInput = true,
+                RedirectStandardOutput = true,
+            };
+            start.ArgumentList.Add("--openvr");
+            start.ArgumentList.Add(library);
+            var tool = Process.Start(start);
+            if (tool == null) return;
+            _gameWatch = tool;
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    while (await tool.StandardOutput.ReadLineAsync(watch) is string line)
+                    {
+                        JsonElement said;
+                        try
+                        {
+                            using var document = JsonDocument.Parse(line);
+                            said = document.RootElement.Clone();
+                        }
+                        catch (JsonException) { continue; }
+                        if (said.ValueKind != JsonValueKind.Object || !said.TryGetProperty("event", out var name) || name.GetString() != "numbers") continue;
+                        double? Read(string key, double most) =>
+                            said.TryGetProperty(key, out var value) && value.ValueKind == JsonValueKind.Number && value.GetDouble() is >= 0 and var number && number <= most ? number : null;
+                        _fps = Read("fps", 400);
+                        _frameMs = Read("frame_ms", 1000);
+                        _gameNumbersAt = DateTime.UtcNow;
+                    }
+                }
+                catch (Exception ex) when (ex is OperationCanceledException or IOException or ObjectDisposedException) { }
+            });
+        }
+        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException or IOException)
+        {
+            Log.Info("VR: no game numbers (" + ex.Message + ")");
+        }
     }
 
     /// <summary>
@@ -401,6 +462,12 @@ public sealed class VrSession : IDisposable
             }
         }
         var numbers = new Dictionary<string, double>();
+        // The game's own numbers only while they are fresh: a game that has gone has no frame rate.
+        if (DateTime.UtcNow - _gameNumbersAt < TimeSpan.FromSeconds(6))
+        {
+            if (_fps is double fps) numbers["fps"] = fps;
+            if (_frameMs is double frame) numbers["frame_ms"] = frame;
+        }
         if (_gpu is double gpu) numbers["gpu"] = gpu;
         if (_encoder is double encoder) numbers["encoder"] = encoder;
         if (_ping is double delay) numbers["ping_ms"] = delay;
@@ -623,7 +690,23 @@ public sealed class VrSession : IDisposable
     {
         _watch?.Cancel();
         _stats = new Dictionary<string, double>();
-        _gpu = _encoder = _ping = null;
+        _gpu = _encoder = _ping = _fps = _frameMs = null;
+        if (_gameWatch is Process game)
+        {
+            // Before SteamVR is closed: it waits for the programs that have joined it.
+            _gameWatch = null;
+            try
+            {
+                if (!game.HasExited)
+                {
+                    game.StandardInput.WriteLine("stop");
+                    game.StandardInput.Flush();
+                    if (!game.WaitForExit(2_000)) game.Kill();
+                }
+            }
+            catch (Exception ex) when (ex is InvalidOperationException or IOException or System.ComponentModel.Win32Exception) { }
+            game.Dispose();
+        }
         if (_gpuWatch is Process tool)
         {
             _gpuWatch = null;
