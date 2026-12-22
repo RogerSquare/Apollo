@@ -13,6 +13,8 @@ Two doors, everything else is refused:
                        like=touch|estimate|wrist chooses the placement the numbers adjust.
                        glove=grip|fingers|hidden chooses the hand the game draws: one holding the
                        controller, the wearer's own fingers, or none in sight.
+                       grip=middle|fist|none chooses the gesture that stands in for the grip: the
+                       middle finger against the thumb, a closed fist, or nothing.
                        pause=1 keeps the hands' trigger, grip and menu from the game for the next
                        eight seconds (the headset repeats it while its adjust window is open);
                        pause=0 gives them back at once. All numbers are kept within limits. Answers
@@ -35,6 +37,7 @@ TURNS = {"pitch": 89.0, "yaw": 180.0, "roll": 180.0}        # degrees, either wa
 SHIFTS = {"x": 0.15, "y": 0.15, "z": 0.15}                  # metres, either way
 LIKE = {"wrist": 0, "estimate": 1, "touch": 2}             # touch: SteamVR's own pose of a hand on a Touch
 GLOVE = {"fingers": 0, "grip": 1, "hidden": 2}
+GRIP = {"none": 0, "middle": 1, "fist": 2}
 PAUSE_SECONDS = 8
 ONE_AT_A_TIME = threading.Lock()
 
@@ -151,6 +154,8 @@ def hands(body):
                         settings.setInt32(SECTION, "hand_pose_like", LIKE[value])
                     elif name == "glove" and value in GLOVE:
                         settings.setInt32(SECTION, "hand_skeleton", GLOVE[value])
+                    elif name == "grip" and value in GRIP:
+                        settings.setInt32(SECTION, "hand_grip_gesture", GRIP[value])
                     elif name == "pause":
                         # A time, not a switch: if the headset goes away, the pause ends by itself.
                         until = int(time.time()) + PAUSE_SECONDS if value == "1" else 0
@@ -185,7 +190,8 @@ def hands(body):
             words = next((word for word, number in LIKE.items() if number == like), "wrist")
             names = list(TURNS) + list(SHIFTS)
             glove = next((word for word, number in GLOVE.items() if number == whole("hand_skeleton", 1)), "grip")
-            return 200, "\n".join(["like=" + words, "glove=" + glove]
+            grip = next((word for word, number in GRIP.items() if number == whole("hand_grip_gesture", 1)), "middle")
+            return 200, "\n".join(["like=" + words, "glove=" + glove, "grip=" + grip]
                                   + ["%s=%.4f" % (name, read(name)) for name in names]
                                   + ["left.%s=%.4f" % (name, read(name, left=True)) for name in names]
                                   + ["pause=%d" % (1 if whole("hand_inputs_paused_until") > time.time() else 0)])

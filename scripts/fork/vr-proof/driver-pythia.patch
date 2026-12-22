@@ -1,5 +1,5 @@
 diff --git a/driver_cloudxr/HandDriver.cpp b/driver_cloudxr/HandDriver.cpp
-index 7d16c66..43d1451 100644
+index 7d16c66..9dbd82b 100644
 --- a/driver_cloudxr/HandDriver.cpp
 +++ b/driver_cloudxr/HandDriver.cpp
 @@ -21,6 +21,10 @@
@@ -13,7 +13,42 @@ index 7d16c66..43d1451 100644
  
  #include "HandDriver.h"
  #include "Tracing.h"
-@@ -420,6 +424,7 @@ namespace {
+@@ -72,6 +76,10 @@ namespace {
+         ComponentIndexPinch,
+         ComponentGrip,
+         ComponentMenu,
++        // Pythia: the other three fingers against the thumb.
++        ComponentMiddlePinch,
++        ComponentRingPinch,
++        ComponentPinkyPinch,
+ 
+         ComponentCount,
+     };
+@@ -169,6 +177,23 @@ namespace {
+                 vr::VRDriverInput()->CreateBooleanComponent(
+                     container, "/input/system/click", &m_components[ComponentMenu]);
+             }
++            // Pythia: SteamVR's hand profile has a place for each of these. A game that is told the hand is
++            // a Touch controller gets the little finger's pinch as its B or Y button.
++            vr::VRDriverInput()->CreateScalarComponent(container,
++                                                       "/input/middle_pinch/value",
++                                                       &m_components[ComponentMiddlePinch],
++                                                       vr::VRScalarType_Absolute,
++                                                       vr::VRScalarUnits_NormalizedOneSided);
++            vr::VRDriverInput()->CreateScalarComponent(container,
++                                                       "/input/ring_pinch/value",
++                                                       &m_components[ComponentRingPinch],
++                                                       vr::VRScalarType_Absolute,
++                                                       vr::VRScalarUnits_NormalizedOneSided);
++            vr::VRDriverInput()->CreateScalarComponent(container,
++                                                       "/input/pinky_pinch/value",
++                                                       &m_components[ComponentPinkyPinch],
++                                                       vr::VRScalarType_Absolute,
++                                                       vr::VRScalarUnits_NormalizedOneSided);
+ 
+             // Initialize the OpenXR hand joints tracker.
+             {
+@@ -420,6 +445,7 @@ namespace {
                          pose.vecAngularVelocity[2] = velocity.angularVelocity.z;
                      }
  
@@ -21,7 +56,7 @@ index 7d16c66..43d1451 100644
                      DirectX::XMVECTOR position, orientation, scale;
                      DirectX::XMMatrixDecompose(&scale, &orientation, &position, m_poseOffset);
                      pose.vecDriverFromHeadTranslation[0] = DirectX::XMVectorGetX(position);
-@@ -561,6 +566,129 @@ namespace {
+@@ -561,6 +587,129 @@ namespace {
                          StorePose(transforms[i], openvrPose);
                      }
  
@@ -151,7 +186,7 @@ index 7d16c66..43d1451 100644
                      vr::VRDriverInput()->UpdateSkeletonComponent(m_components[ComponentSkeleton],
                                                                   vr::VRSkeletalMotionRange_WithController,
                                                                   transforms,
-@@ -605,8 +733,10 @@ namespace {
+@@ -605,10 +754,15 @@ namespace {
                                     TLArg(isLeft ? "Left" : "Right", "Role"),
                                     TLArg(time, "Time"));
  
@@ -162,8 +197,92 @@ index 7d16c66..43d1451 100644
 +                // the pinches that work the adjustment must not also pull the game's trigger.
                  vr::VRDriverInput()->UpdateScalarComponent(m_components[ComponentIndexPinch], 0.f, 0.0);
                  vr::VRDriverInput()->UpdateScalarComponent(m_components[ComponentGrip], 0.f, 0.0);
++                vr::VRDriverInput()->UpdateScalarComponent(m_components[ComponentMiddlePinch], 0.f, 0.0);
++                vr::VRDriverInput()->UpdateScalarComponent(m_components[ComponentRingPinch], 0.f, 0.0);
++                vr::VRDriverInput()->UpdateScalarComponent(m_components[ComponentPinkyPinch], 0.f, 0.0);
                  if (isLeft) {
-@@ -797,7 +927,176 @@ namespace {
+                     vr::VRDriverInput()->UpdateBooleanComponent(m_components[ComponentMenu], false, 0.0);
+                 }
+@@ -638,7 +792,15 @@ namespace {
+                     // Fallback to gesture detection based on hand joints poses.
+                     vr::VRDriverInput()->UpdateScalarComponent(m_components[ComponentIndexPinch], m_indexPinch, 0.0);
+                 }
+-                updateAnalog(ComponentGrip);
++                if (!updateAnalog(ComponentGrip) && m_gripGesture != 0) {
++                    // Pythia: nothing says how hard a bare hand grasps, so a gesture stands in for the grip
++                    // ("hand_grip_gesture"): 1 the middle finger against the thumb, 2 a closed fist.
++                    vr::VRDriverInput()->UpdateScalarComponent(
++                        m_components[ComponentGrip], m_gripGesture == 2 ? m_fist : m_middlePinch, 0.0);
++                }
++                vr::VRDriverInput()->UpdateScalarComponent(m_components[ComponentMiddlePinch], m_middlePinch, 0.0);
++                vr::VRDriverInput()->UpdateScalarComponent(m_components[ComponentRingPinch], m_ringPinch, 0.0);
++                vr::VRDriverInput()->UpdateScalarComponent(m_components[ComponentPinkyPinch], m_pinkyPinch, 0.0);
+                 if (isLeft) {
+                     vr::VRDriverInput()->UpdateBooleanComponent(m_components[ComponentMenu], m_indexPalmTouch, 0.0);
+                 }
+@@ -706,6 +868,50 @@ namespace {
+                 m_indexPinch = std::max(pinch, m_indexPinch - maxDrop);
+             }
+ 
++            // Pythia: the middle, ring and little finger against the thumb, measured like the index finger's
++            // pinch above. Only the finger nearest the thumb counts: in a closed hand every fingertip is near
++            // the thumb, and that must not press everything at once.
++            {
++                static constexpr XrDuration k_ReleaseDuration = 100'000'000; // 0.1s from 1 to 0.
++                const float maxDrop = (float)elapsed / k_ReleaseDuration;
++                const XrHandJointEXT tips[] = {XR_HAND_JOINT_INDEX_TIP_EXT,
++                                               XR_HAND_JOINT_MIDDLE_TIP_EXT,
++                                               XR_HAND_JOINT_RING_TIP_EXT,
++                                               XR_HAND_JOINT_LITTLE_TIP_EXT};
++                const auto& thumb = joints[XR_HAND_JOINT_THUMB_TIP_EXT];
++                int nearest = -1;
++                float least = 0.f;
++                for (int i = 0; i < 4; i++) {
++                    if (!(Pose::IsPoseValid(joints[tips[i]].locationFlags) && Pose::IsPoseValid(thumb.locationFlags))) {
++                        continue;
++                    }
++                    const float distance = Length(joints[tips[i]].pose.position - thumb.pose.position);
++                    if (nearest < 0 || distance < least) {
++                        nearest = i;
++                        least = distance;
++                    }
++                }
++                float* const pinches[] = {nullptr, &m_middlePinch, &m_ringPinch, &m_pinkyPinch};
++                for (int i = 1; i < 4; i++) {
++                    const float pinch = i == nearest ? jointProximity(joints[tips[i]], thumb).value_or(0.f) : 0.f;
++                    *pinches[i] = std::max(pinch, *pinches[i] - maxDrop);
++                }
++
++                // A closed fist: the three lower fingertips folded onto the palm. Each counts from 8.5 cm from
++                // the middle of the palm (open) to 5 cm (closed), and the least closed of them decides.
++                float fist = 1.f;
++                const auto& palm = joints[XR_HAND_JOINT_PALM_EXT];
++                for (int i = 1; i < 4; i++) {
++                    if (!(Pose::IsPoseValid(joints[tips[i]].locationFlags) && Pose::IsPoseValid(palm.locationFlags))) {
++                        fist = 0.f;
++                        break;
++                    }
++                    const float distance = Length(joints[tips[i]].pose.position - palm.pose.position);
++                    fist = std::min(fist, std::clamp((0.085f - distance) / (0.085f - 0.05f), 0.f, 1.f));
++                }
++                m_fist = std::max(fist, m_fist - maxDrop);
++            }
++
+             if (isLeft && m_useMenuGesture) {
+                 // Tap the palm of one hand with the index of the other hand.
+                 static constexpr float k_PressThreshold = 0.75f;           // About 1.25cm.
+@@ -759,6 +965,10 @@ namespace {
+ 
+         void ResetHandGestures() {
+             m_indexPinch = 0.f;
++            m_middlePinch = 0.f;
++            m_ringPinch = 0.f;
++            m_pinkyPinch = 0.f;
++            m_fist = 0.f;
+             m_indexPalmTouch = false;
+             m_isPalmTapLatched = false;
+             m_palmTouchStartTime = 0;
+@@ -797,7 +1007,191 @@ namespace {
          bool m_isActive = false;
          bool m_isYieldingToController = false;
  
@@ -183,6 +302,9 @@ index 7d16c66..43d1451 100644
 +        //                    they are set, the left hand uses the right hand's.
 +        //   hand_skeleton    the hand the game draws: 1 holding the controller, 0 the wearer's own fingers,
 +        //                    2 out of sight. See where the skeleton is updated.
++        //   hand_grip_gesture   what stands in for the grip, which nothing else supplies from a bare hand:
++        //                    1 the middle finger against the thumb (also when nothing is set), 2 a closed
++        //                    fist, 0 nothing. The ring and little finger's pinches are always given.
 +        //   hand_inputs_paused_until   while the wearer is adjusting: no trigger, grip or menu from the hands
 +        //                    until this time (seconds since 1970). Whoever sets it keeps moving it on.
 +        //
@@ -222,6 +344,12 @@ index 7d16c66..43d1451 100644
 +                    vr::VRSettings()->GetInt32("driver_cloudxr", "hand_inputs_paused_until", &error);
 +                m_inputsPaused =
 +                    error == vr::VRSettingsError_None && static_cast<long long>(until) > static_cast<long long>(std::time(nullptr));
++            }
++
++            {
++                vr::EVRSettingsError error = vr::VRSettingsError_None;
++                const int32_t gesture = vr::VRSettings()->GetInt32("driver_cloudxr", "hand_grip_gesture", &error);
++                m_gripGesture = error == vr::VRSettingsError_None ? gesture : 1;
 +            }
 +
 +            {
@@ -336,6 +464,12 @@ index 7d16c66..43d1451 100644
 +        // The part of the offset that is the placement itself, without the wearer's adjustment.
 +        DirectX::XMMATRIX m_poseBase = DirectX::XMMatrixIdentity();
 +        bool m_inputsPaused = false;
++        float m_middlePinch = 0.f;
++        float m_ringPinch = 0.f;
++        float m_pinkyPinch = 0.f;
++        float m_fist = 0.f;
++        // What stands in for the grip: 0 nothing (as upstream), 1 the middle finger's pinch, 2 a closed fist.
++        int32_t m_gripGesture = 1;
 +        int m_poseOffsetCountdown = 0;
      };
  } // namespace

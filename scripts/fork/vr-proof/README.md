@@ -73,6 +73,13 @@ quarter turn off, at the wrist, pointing about 40 degrees low. `driver-pythia.pa
   adjustment on top, about the middle of the controller's grip. The right hand's; the left hand
   uses them mirrored until it has its own (`hand_pose_left_...`). Read again every few frames, so
   the held thing follows a drag in Pythia's adjust window.
+- Gestures. Upstream gives a game one input from a bare hand, the index finger's pinch (a Touch's
+  trigger). Added: the middle, ring and little finger against the thumb (`/input/middle_pinch`,
+  `ring_pinch`, `pinky_pinch`), where only the finger nearest the thumb counts, so a closed hand
+  does not press everything; and a grip, which nothing else supplies from a bare hand
+  (`hand_grip_gesture`: 1 the middle finger's pinch, 2 a closed fist, 0 nothing). SteamVR's own
+  mapping for a tracked hand hands a Touch game the grip and, as its B or Y button, the little
+  finger's pinch. It has no place for a thumbstick or for A and X.
 - `hand_inputs_paused_until`: until that time (seconds since 1970) the hands give the game no
   trigger, grip or menu. Pythia's adjust window keeps moving it on while it is open, so the pinches
   that work the window are not shots; it runs out by itself if the headset goes away.
