@@ -1,5 +1,5 @@
 diff --git a/driver_cloudxr/HandDriver.cpp b/driver_cloudxr/HandDriver.cpp
-index 7d16c66..90b5ae1 100644
+index 7d16c66..fbba4e3 100644
 --- a/driver_cloudxr/HandDriver.cpp
 +++ b/driver_cloudxr/HandDriver.cpp
 @@ -21,6 +21,10 @@
@@ -101,7 +101,24 @@ index 7d16c66..90b5ae1 100644
  
              // Initialize the OpenXR hand joints tracker.
              {
-@@ -420,6 +478,7 @@ namespace {
+@@ -191,6 +249,16 @@ namespace {
+                     createInfo.hand = XR_HAND_RIGHT_EXT;
+                     CHECK_XRCMD(xrCreateHandTrackerEXT(
+                         m_session.Get(), &createInfo, m_otherHandTracker.Put(xrDestroyHandTrackerEXT)));
++                } else {
++                    // Pythia: the right hand follows the left one as well (upstream: only the left follows
++                    // the right, for its palm tap). The pad on the back of a hand is worked by the other
++                    // hand's index finger. If the runtime will not give a second tracker, the right hand
++                    // simply has no pad.
++                    createInfo.hand = XR_HAND_LEFT_EXT;
++                    if (XR_FAILED(xrCreateHandTrackerEXT(
++                            m_session.Get(), &createInfo, m_otherHandTracker.Put(xrDestroyHandTrackerEXT)))) {
++                        DriverLog("No second hand tracker for the right hand: no pad on its back");
++                    }
+                 }
+             }
+ 
+@@ -420,6 +488,7 @@ namespace {
                          pose.vecAngularVelocity[2] = velocity.angularVelocity.z;
                      }
  
@@ -109,7 +126,7 @@ index 7d16c66..90b5ae1 100644
                      DirectX::XMVECTOR position, orientation, scale;
                      DirectX::XMMatrixDecompose(&scale, &orientation, &position, m_poseOffset);
                      pose.vecDriverFromHeadTranslation[0] = DirectX::XMVectorGetX(position);
-@@ -561,6 +620,129 @@ namespace {
+@@ -561,6 +630,129 @@ namespace {
                          StorePose(transforms[i], openvrPose);
                      }
  
@@ -239,7 +256,28 @@ index 7d16c66..90b5ae1 100644
                      vr::VRDriverInput()->UpdateSkeletonComponent(m_components[ComponentSkeleton],
                                                                   vr::VRSkeletalMotionRange_WithController,
                                                                   transforms,
-@@ -605,10 +787,21 @@ namespace {
+@@ -582,11 +774,18 @@ namespace {
+                     }
+ 
+                     XrHandJointLocationEXT otherJoints[XR_HAND_JOINT_COUNT_EXT] = {};
+-                    if (isLeft) {
++                    if (m_otherHandTracker.Get() != XR_NULL_HANDLE) {
+                         locations.next = nullptr;
+                         locations.jointLocations = otherJoints;
+                         locations.jointCount = XR_HAND_JOINT_COUNT_EXT;
+-                        CHECK_XRCMD(xrLocateHandJointsEXT(m_otherHandTracker.Get(), &info, &locations));
++                        if (isLeft) {
++                            CHECK_XRCMD(xrLocateHandJointsEXT(m_otherHandTracker.Get(), &info, &locations));
++                        } else if (XR_FAILED(xrLocateHandJointsEXT(m_otherHandTracker.Get(), &info, &locations))) {
++                            // Pythia: the right hand's look at the left one is ours, and must not stop it.
++                            for (auto& joint : otherJoints) {
++                                joint = {};
++                            }
++                        }
+                     }
+                     ProcessHandGestures(time, joints, otherJoints, runtimePinch);
+                 }
+@@ -605,10 +804,21 @@ namespace {
                                     TLArg(isLeft ? "Left" : "Right", "Role"),
                                     TLArg(time, "Time"));
  
@@ -262,7 +300,7 @@ index 7d16c66..90b5ae1 100644
                  if (isLeft) {
                      vr::VRDriverInput()->UpdateBooleanComponent(m_components[ComponentMenu], false, 0.0);
                  }
-@@ -638,7 +831,22 @@ namespace {
+@@ -638,7 +848,23 @@ namespace {
                      // Fallback to gesture detection based on hand joints poses.
                      vr::VRDriverInput()->UpdateScalarComponent(m_components[ComponentIndexPinch], m_indexPinch, 0.0);
                  }
@@ -281,12 +319,13 @@ index 7d16c66..90b5ae1 100644
 +                    vr::VRDriverInput()->UpdateScalarComponent(m_components[ComponentStickY], m_stickY, 0.0);
 +                    vr::VRDriverInput()->UpdateBooleanComponent(
 +                        m_components[ComponentStickClick], m_stickClickUntil > time, 0.0);
-+                    vr::VRDriverInput()->UpdateBooleanComponent(m_components[ComponentStickTouch], m_stickHeld, 0.0);
++                    vr::VRDriverInput()->UpdateBooleanComponent(
++                        m_components[ComponentStickTouch], m_stickHeld || m_padHeld, 0.0);
 +                }
                  if (isLeft) {
                      vr::VRDriverInput()->UpdateBooleanComponent(m_components[ComponentMenu], m_indexPalmTouch, 0.0);
                  }
-@@ -706,6 +914,110 @@ namespace {
+@@ -706,6 +932,203 @@ namespace {
                  m_indexPinch = std::max(pinch, m_indexPinch - maxDrop);
              }
  
@@ -314,8 +353,15 @@ index 7d16c66..90b5ae1 100644
 +                    }
 +                }
 +                float* const pinches[] = {nullptr, &m_middlePinch, &m_ringPinch, &m_pinkyPinch};
++                // Looser than the index finger's pinch (1 cm to 2 cm between the surfaces): these fingers do not
++                // reach the thumb as squarely, and tracking sees them less well. From 3 cm apart (nothing) to
++                // 1.2 cm (all the way). The owner found the tighter measure "really hard to trigger".
 +                for (int i = 1; i < 4; i++) {
-+                    const float pinch = i == nearest ? jointProximity(joints[tips[i]], thumb).value_or(0.f) : 0.f;
++                    float pinch = 0.f;
++                    if (i == nearest) {
++                        const float gap = std::max(least - joints[tips[i]].radius - thumb.radius, 0.f);
++                        pinch = 1.f - (std::clamp(gap, 0.012f, 0.03f) - 0.012f) / (0.03f - 0.012f);
++                    }
 +                    *pinches[i] = std::max(pinch, *pinches[i] - maxDrop);
 +                }
 +
@@ -394,10 +440,96 @@ index 7d16c66..90b5ae1 100644
 +                }
 +            }
 +
++            // Pythia: a pad on the back of the hand, for the same thumbstick. The other hand's index fingertip,
++            // laid on the back of this hand, takes hold of the stick where it touches; dragging it from there
++            // pushes the stick, and lifting it lets go. Directions are as the wearer sees the back of the hand:
++            // toward the fingers is up. A short touch with no drag is a click. While it is held it has the
++            // stick, whatever the ring finger is doing.
++            {
++                static constexpr float k_Touch = 0.02f;                    // Fingertip this near the skin: touching.
++                static constexpr float k_Lift = 0.045f;                    // This far from it: lifted.
++                static constexpr float k_Pad = 0.06f;                      // How far from the middle still counts.
++                static constexpr float k_Dead = 0.006f;                    // Metres before the stick leaves its middle.
++                static constexpr float k_Full = 0.03f;                     // Metres for the stick pushed all the way.
++                static constexpr XrDuration k_TapDuration = 350'000'000;
++                static constexpr XrDuration k_ClickDuration = 150'000'000;
++
++                const auto& palm = joints[XR_HAND_JOINT_PALM_EXT];
++                const auto& wrist = joints[XR_HAND_JOINT_WRIST_EXT];
++                const auto& knuckle = joints[XR_HAND_JOINT_MIDDLE_PROXIMAL_EXT];
++                const auto& indexKnuckle = joints[XR_HAND_JOINT_INDEX_PROXIMAL_EXT];
++                const auto& littleKnuckle = joints[XR_HAND_JOINT_LITTLE_PROXIMAL_EXT];
++                const auto& finger = otherJoints[XR_HAND_JOINT_INDEX_TIP_EXT];
++
++                struct V {
++                    float x, y, z;
++                };
++                const auto from = [](const XrVector3f& a, const XrVector3f& b) { return V{a.x - b.x, a.y - b.y, a.z - b.z}; };
++                const auto dot = [](const V& a, const V& b) { return a.x * b.x + a.y * b.y + a.z * b.z; };
++                const auto cross = [](const V& a, const V& b) {
++                    return V{a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x};
++                };
++                const auto unit = [&](const V& a) {
++                    const float size = std::sqrt(dot(a, a));
++                    return size > 1e-6f ? V{a.x / size, a.y / size, a.z / size} : V{0.f, 0.f, 0.f};
++                };
++
++                bool touching = false;
++                float x = 0.f, y = 0.f;
++                if (Pose::IsPoseValid(palm.locationFlags) && Pose::IsPoseValid(wrist.locationFlags) &&
++                    Pose::IsPoseValid(knuckle.locationFlags) && Pose::IsPoseValid(indexKnuckle.locationFlags) &&
++                    Pose::IsPoseValid(littleKnuckle.locationFlags) && Pose::IsPoseValid(finger.locationFlags)) {
++                    // The back of the hand: "up" toward the fingers, "out" away from the skin, "right" as it is
++                    // seen by someone looking at it.
++                    const V up = unit(from(knuckle.pose.position, wrist.pose.position));
++                    V out = cross(up, from(indexKnuckle.pose.position, littleKnuckle.pose.position));
++                    if (isLeft) {
++                        out = {-out.x, -out.y, -out.z};
++                    }
++                    out = unit(out);
++                    const V right = cross(up, out);
++
++                    const V reach = from(finger.pose.position, palm.pose.position);
++                    const float height = dot(reach, out) - palm.radius - finger.radius;
++                    x = dot(reach, right);
++                    y = dot(reach, up);
++                    const float away = std::sqrt(x * x + y * y);
++                    touching = m_padHeld ? height < k_Lift && away < k_Pad + 0.03f
++                                         : height < k_Touch && height > -0.04f && away < k_Pad;
++                }
++
++                if (touching && !m_padHeld) {
++                    m_padHeld = true;
++                    m_padX = x;
++                    m_padY = y;
++                    m_padSince = time;
++                    m_padMost = 0.f;
++                } else if (!touching && m_padHeld) {
++                    m_padHeld = false;
++                    if (time - m_padSince < k_TapDuration && m_padMost < k_Dead) {
++                        m_stickClickUntil = time + k_ClickDuration;
++                    }
++                }
++
++                if (m_padHeld) {
++                    const float dx = x - m_padX;
++                    const float dy = y - m_padY;
++                    const float dragged = std::sqrt(dx * dx + dy * dy);
++                    m_padMost = std::max(m_padMost, dragged);
++                    m_stickX = 0.f;
++                    m_stickY = 0.f;
++                    if (dragged > k_Dead) {
++                        const float push = std::min((dragged - k_Dead) / (k_Full - k_Dead), 1.f) / dragged;
++                        m_stickX = dx * push;
++                        m_stickY = dy * push;
++                    }
++                }
++            }
++
              if (isLeft && m_useMenuGesture) {
                  // Tap the palm of one hand with the index of the other hand.
                  static constexpr float k_PressThreshold = 0.75f;           // About 1.25cm.
-@@ -759,6 +1071,13 @@ namespace {
+@@ -759,6 +1182,14 @@ namespace {
  
          void ResetHandGestures() {
              m_indexPinch = 0.f;
@@ -406,12 +538,13 @@ index 7d16c66..90b5ae1 100644
 +            m_pinkyPinch = 0.f;
 +            m_fist = 0.f;
 +            m_stickHeld = false;
++            m_padHeld = false;
 +            m_stickX = 0.f;
 +            m_stickY = 0.f;
              m_indexPalmTouch = false;
              m_isPalmTapLatched = false;
              m_palmTouchStartTime = 0;
-@@ -797,7 +1116,201 @@ namespace {
+@@ -797,7 +1228,207 @@ namespace {
          bool m_isActive = false;
          bool m_isYieldingToController = false;
  
@@ -607,6 +740,12 @@ index 7d16c66..90b5ae1 100644
 +        float m_stickMost = 0.f;
 +        float m_stickX = 0.f;
 +        float m_stickY = 0.f;
++        // The pad on the back of the hand: held, where the fingertip first touched, since when, how far dragged.
++        bool m_padHeld = false;
++        float m_padX = 0.f;
++        float m_padY = 0.f;
++        XrTime m_padSince = 0;
++        float m_padMost = 0.f;
 +        // What stands in for the grip: 0 nothing (as upstream), 1 the middle finger's pinch, 2 a closed fist.
 +        int32_t m_gripGesture = 1;
 +        int m_poseOffsetCountdown = 0;

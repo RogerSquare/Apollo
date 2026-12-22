@@ -86,10 +86,13 @@ quarter turn off, at the wrist, pointing about 40 degrees low. `driver-pythia.pa
   profiles and makes the two binding files a profile needs (SteamVR's own menus, old games) from
   SteamVR's own for a tracked hand. 0 or unset: SteamLink's profile, as upstream. Read when SteamVR
   starts.
-- The thumbstick: hold the ring finger against the thumb and move the hand. Where the hold starts
-  is the stick's middle; 1.2 cm of movement leaves it and 6 cm is all the way. Sideways is left and
-  right, up or along the hand is up, down or back is down. Letting go springs it back; a short
-  pinch with no movement clicks it.
+- The thumbstick, two ways. A pad on the back of the hand: the other hand's index fingertip, laid
+  on the back of this hand (within 2 cm of the skin, 6 cm of its middle), takes hold of the stick
+  where it touches; dragging from there pushes it (0.6 cm to leave the middle, 3 cm all the way,
+  directions as the wearer sees the back of the hand), lifting lets go, a short touch with no drag
+  clicks. Pythia draws the pad on the hands. Or in the air: hold the ring finger against the thumb
+  and move the hand (1.2 cm, 6 cm). The owner found the second "really hard to trigger and
+  navigate" and proposed the first; while the pad is held it has the stick.
 - `hand_inputs_paused_until`: until that time (seconds since 1970) the hands give the game no
   trigger, grip or menu. Pythia's adjust window keeps moving it on while it is open, so the pinches
   that work the window are not shots; it runs out by itself if the headset goes away.
