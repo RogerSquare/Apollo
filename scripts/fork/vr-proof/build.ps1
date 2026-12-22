@@ -31,6 +31,10 @@ param(
     # ships off; and CloudXR presents bare hands a second time, as controllers, so as shipped the two
     # keep swapping. On: hand tracking on, and a tracked hand always stays in control (driver-pythia.patch).
     [bool]$HandTracking = $true,
+    # Nobody here has controllers for the headset: a hand keeps its place as the game's controller also
+    # while tracking has lost it for a moment, where it would otherwise be swapped for the controller
+    # CloudXR makes of the same hand, and back (driver-pythia.patch). Off for someone who uses both.
+    [bool]$HandsOnly = $true,
     # The rate the driver tells SteamVR and holds (driver-pythia.patch). 0: guess, as shipped.
     [int]$RefreshRate = 90,
     # Rebuild the driver and nothing else: for when the endpoint is running and its files are in use.
@@ -447,7 +451,7 @@ if ($HandTracking) {
     # controller, for the glove it draws. The pose is read here from the SteamVR on this PC. Without that
     # file, hand_pose_like 1 (the same from an estimate) and the wearer's own fingers.
     $pose = Get-TouchHandPose
-    $added = "$last,`r`n    `"prefer_hands`": true,`r`n    `"hand_pose_like`": $(if ($pose) { 2 } else { 1 })"
+    $added = "$last,`r`n    `"prefer_hands`": true,`r`n    `"hands_only`": $(if ($HandsOnly) { 'true' } else { 'false' }),`r`n    `"hand_pose_like`": $(if ($pose) { 2 } else { 1 })"
     if ($pose) {
         foreach ($name in $pose.Wrist.Keys) { $added += ",`r`n    `"touch_wrist_$name`": $($pose.Wrist[$name])" }
         $added += ",`r`n    `"touch_hand_pose`": `"$($pose.Rest)`",`r`n    `"touch_hand_trigger`": `"$($pose.Trigger)`""

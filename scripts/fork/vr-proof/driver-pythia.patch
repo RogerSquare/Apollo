@@ -1,5 +1,5 @@
 diff --git a/driver_cloudxr/HandDriver.cpp b/driver_cloudxr/HandDriver.cpp
-index 7d16c66..ca5e487 100644
+index 7d16c66..c1d93ff 100644
 --- a/driver_cloudxr/HandDriver.cpp
 +++ b/driver_cloudxr/HandDriver.cpp
 @@ -21,6 +21,13 @@
@@ -129,7 +129,55 @@ index 7d16c66..ca5e487 100644
                      DirectX::XMVECTOR position, orientation, scale;
                      DirectX::XMMatrixDecompose(&scale, &orientation, &position, m_poseOffset);
                      pose.vecDriverFromHeadTranslation[0] = DirectX::XMVectorGetX(position);
-@@ -561,6 +633,129 @@ namespace {
+@@ -440,10 +512,46 @@ namespace {
+                         pose.result = vr::TrackingResult_Running_OK;
+                     }
+                 }
++
++                // Pythia: for someone who plays with bare hands only ("hands_only"), a hand that tracking has lost
++                // (out of the cameras' sight, behind the other hand) stays plugged in as far as SteamVR is told.
++                // Reported as unplugged, it came and went as a device, and with it the game's hand and gun. It
++                // keeps its last place, standing still, for a moment, and is then "out of range" until seen again.
++                const bool handSeen = pose.poseIsValid;
++                static const bool k_handsOnly = vr::VRSettings()->GetBool("driver_cloudxr", "hands_only");
++                if (k_handsOnly && !m_isYieldingToController) {
++                    if (handSeen) {
++                        if (m_lostSince && time - m_lostSince > 300'000'000) {
++                            DriverLog("Pythia: %s hand seen again after %lld ms",
++                                      isLeft ? "left" : "right",
++                                      (long long)((time - m_lostSince) / 1000000));
++                        }
++                        m_lostSince = 0;
++                        m_lastPose = pose;
++                        m_lastPoseTime = time;
++                        m_hasLastPose = true;
++                    } else if (m_hasLastPose) {
++                        static constexpr XrDuration k_HoldLastPose = 750'000'000;
++                        if (!m_lostSince) {
++                            m_lostSince = time;
++                        }
++                        pose = m_lastPose;
++                        for (auto& speed : pose.vecVelocity) {
++                            speed = 0;
++                        }
++                        for (auto& speed : pose.vecAngularVelocity) {
++                            speed = 0;
++                        }
++                        pose.poseTimeOffset = 0;
++                        pose.result = vr::TrackingResult_Running_OutOfRange;
++                        pose.poseIsValid = time - m_lastPoseTime <= k_HoldLastPose;
++                        pose.deviceIsConnected = true;
++                    }
++                }
+                 vr::VRServerDriverHost()->TrackedDevicePoseUpdated(m_deviceIndex, pose, sizeof(pose));
+ 
+                 // Update the skeleton.
+-                if (pose.poseIsValid) {
++                if (handSeen) {
+                     using namespace DirectX;
+ 
+                     vr::VRBoneTransform_t transforms[BoneCount]{};
+@@ -561,6 +669,129 @@ namespace {
                          StorePose(transforms[i], openvrPose);
                      }
  
@@ -259,7 +307,7 @@ index 7d16c66..ca5e487 100644
                      vr::VRDriverInput()->UpdateSkeletonComponent(m_components[ComponentSkeleton],
                                                                   vr::VRSkeletalMotionRange_WithController,
                                                                   transforms,
-@@ -582,11 +777,18 @@ namespace {
+@@ -582,11 +813,18 @@ namespace {
                      }
  
                      XrHandJointLocationEXT otherJoints[XR_HAND_JOINT_COUNT_EXT] = {};
@@ -280,7 +328,7 @@ index 7d16c66..ca5e487 100644
                      }
                      ProcessHandGestures(time, joints, otherJoints, runtimePinch);
                  }
-@@ -605,10 +807,50 @@ namespace {
+@@ -605,10 +843,50 @@ namespace {
                                     TLArg(isLeft ? "Left" : "Right", "Role"),
                                     TLArg(time, "Time"));
  
@@ -332,7 +380,7 @@ index 7d16c66..ca5e487 100644
                  if (isLeft) {
                      vr::VRDriverInput()->UpdateBooleanComponent(m_components[ComponentMenu], false, 0.0);
                  }
-@@ -638,7 +880,23 @@ namespace {
+@@ -638,7 +916,23 @@ namespace {
                      // Fallback to gesture detection based on hand joints poses.
                      vr::VRDriverInput()->UpdateScalarComponent(m_components[ComponentIndexPinch], m_indexPinch, 0.0);
                  }
@@ -357,7 +405,7 @@ index 7d16c66..ca5e487 100644
                  if (isLeft) {
                      vr::VRDriverInput()->UpdateBooleanComponent(m_components[ComponentMenu], m_indexPalmTouch, 0.0);
                  }
-@@ -706,6 +964,203 @@ namespace {
+@@ -706,6 +1000,203 @@ namespace {
                  m_indexPinch = std::max(pinch, m_indexPinch - maxDrop);
              }
  
@@ -561,7 +609,7 @@ index 7d16c66..ca5e487 100644
              if (isLeft && m_useMenuGesture) {
                  // Tap the palm of one hand with the index of the other hand.
                  static constexpr float k_PressThreshold = 0.75f;           // About 1.25cm.
-@@ -759,6 +1214,14 @@ namespace {
+@@ -759,6 +1250,14 @@ namespace {
  
          void ResetHandGestures() {
              m_indexPinch = 0.f;
@@ -576,7 +624,7 @@ index 7d16c66..ca5e487 100644
              m_indexPalmTouch = false;
              m_isPalmTapLatched = false;
              m_palmTouchStartTime = 0;
-@@ -797,7 +1260,315 @@ namespace {
+@@ -797,7 +1296,321 @@ namespace {
          bool m_isActive = false;
          bool m_isYieldingToController = false;
  
@@ -862,6 +910,12 @@ index 7d16c66..ca5e487 100644
          DirectX::XMMATRIX m_poseOffset = DirectX::XMMatrixIdentity();
 +        // The part of the offset that is the placement itself, without the wearer's adjustment.
 +        DirectX::XMMATRIX m_poseBase = DirectX::XMMatrixIdentity();
++        // Pythia: where the hand last was, for a hand that tracking has lost ("hands_only").
++        vr::DriverPose_t m_lastPose = {};
++        XrTime m_lastPoseTime = 0;
++        bool m_hasLastPose = false;
++        XrTime m_lostSince = 0;
++
 +        bool m_inputsPaused = false;
 +        bool m_wasPaused = false;
 +        bool m_waitsForRelease = false;
@@ -893,7 +947,7 @@ index 7d16c66..ca5e487 100644
  } // namespace
  
 diff --git a/driver_cloudxr/HmdDriver.cpp b/driver_cloudxr/HmdDriver.cpp
-index 1748129..a9336b8 100644
+index 1748129..2325d4e 100644
 --- a/driver_cloudxr/HmdDriver.cpp
 +++ b/driver_cloudxr/HmdDriver.cpp
 @@ -1353,8 +1353,18 @@ namespace {
@@ -916,7 +970,7 @@ index 1748129..a9336b8 100644
                  float refreshRate = 1e9f / m_frameState.predictedDisplayPeriod;
                  TraceLoggingWriteTagged(
                      local, "HmdDriver_UpdateHeadProperties", TLArg(refreshRate, "PredictedRefreshRate"));
-@@ -1563,9 +1573,14 @@ namespace {
+@@ -1563,9 +1573,21 @@ namespace {
              // With XR_EXT_hand_tracking_data_source, the hand is only active when the hand is actually tracked (not
              // holding a controller), so it has priority. Otherwise, the runtime may derive the hand from the controller
              // being held, so the controller has priority.
@@ -927,10 +981,17 @@ index 1748129..a9336b8 100644
 +            // the rule below keeps taking a tracked hand away from itself and giving it back. With "prefer_hands"
 +            // set, for someone who plays without controllers, a tracked hand always stays in control.
 +            static const bool k_preferHands = vr::VRSettings()->GetBool("driver_cloudxr", "prefer_hands");
++            // Pythia: and with "hands_only", for someone who has no controllers at all, the hand keeps its role
++            // also while tracking has lost it. A hand out of the cameras' sight for half a second used to hand its
++            // role to the controller CloudXR makes of the same (equally unseen) hand, and take it back on return:
++            // seen fifteen times in ninety seconds of Pistol Whip, each time with the game's hands and guns gone
++            // and its buttons firing as SteamVR swapped one device for the other.
++            static const bool k_handsOnly = vr::VRSettings()->GetBool("driver_cloudxr", "hands_only");
 +            const bool wantsHand =
-+                (k_preferHands || m_extensions.IsEnabled(XR_EXT_HAND_TRACKING_DATA_SOURCE_EXTENSION_NAME))
-+                    ? isHandActive
-+                    : isHandActive && !isControllerTracked;
++                k_handsOnly ? true
++                            : (k_preferHands || m_extensions.IsEnabled(XR_EXT_HAND_TRACKING_DATA_SOURCE_EXTENSION_NAME))
++                                  ? isHandActive
++                                  : isHandActive && !isControllerTracked;
              if (wantsHand == m_isHandInControl[side]) {
                  m_handRoleChangeTime[side] = 0;
                  return;
