@@ -205,10 +205,14 @@ Copy-Item $built $driver -Recurse
 $driverBin = Join-Path $driver "bin\win64"
 if (-not (Test-Path $driverBin)) { throw "The built driver has no bin\win64 folder" }
 Get-ChildItem (Join-Path $unpacked "runtime") -File | Where-Object Extension -ne ".lib" | Copy-Item -Destination $driverBin -Force
-# Where the wrist of a hand holding a Touch controller is, seen from the controller's tracked point: the
-# first pose in SteamVR's own file of hand poses for that controller. Read from the SteamVR on this PC, so
-# Valve's figures are not kept in this repo. Seven numbers as text, or nothing when the file is not there.
-function Get-TouchWristPose {
+# The hand of someone holding a Touch controller, as SteamVR itself poses it: read from the SteamVR on
+# this PC (its own file of hand poses for that controller), so Valve's figures are not kept in this repo.
+#
+# Gives: Wrist (seven numbers as text: where the wrist bone is, seen from the controller's tracked point),
+# Rest and Trigger (31 bones x 7 numbers each, as one line of text: the resting grip, and the same with the
+# index finger pulled), in the form a SteamVR driver gives bones for a right hand. Nothing when the file is
+# not there or is not what is expected.
+function Get-TouchHandPose {
     $pathsFile = Join-Path $env:LOCALAPPDATA "openvr\openvrpaths.vrpath"
     if (-not (Test-Path $pathsFile)) { return $null }
     $runtime = @((Get-Content $pathsFile -Raw | ConvertFrom-Json).runtime)[0]
@@ -220,30 +224,120 @@ function Get-TouchWristPose {
     $jsonLength = [BitConverter]::ToUInt32($bytes, 12)
     $doc = [Text.Encoding]::UTF8.GetString($bytes, 20, $jsonLength) | ConvertFrom-Json
     $binary = 20 + $jsonLength + 8
+
+    # The 31 bones follow "REF:Root" in the file, in SteamVR's own order: root, wrist, thumb (4), index,
+    # middle, ring and little finger (5 each), then five helper bones.
     $nodes = @($doc.nodes)
-    $wrist = -1
-    for ($i = 0; $i -lt $nodes.Count; $i++) { if ($nodes[$i].name -eq "REF:wrist_r") { $wrist = $i } }
+    $root = -1
+    for ($i = 0; $i -lt $nodes.Count; $i++) { if ($nodes[$i].name -eq "REF:Root") { $root = $i } }
     $animation = @($doc.animations)[0]
-    if ($wrist -lt 0 -or -not $animation) { return $null }
+    if ($root -lt 0 -or $nodes.Count -lt $root + 31 -or -not $animation) { return $null }
+    if ($nodes[$root + 1].name -ne "REF:wrist_r" -or $nodes[$root + 6].name -notlike "REF:finger_index_*") { return $null }
+
+    # Where each bone's numbers start in the file, and how many poses it has.
+    $samplers = @($animation.samplers); $accessors = @($doc.accessors); $views = @($doc.bufferViews)
+    $track = @{}
+    foreach ($channel in @($animation.channels)) {
+        $accessor = $accessors[$samplers[$channel.sampler].output]
+        $view = $views[$accessor.bufferView]
+        $track["$($channel.target.node) $($channel.target.path)"] = @{
+            At = $binary + [int]$view.byteOffset + [int]$accessor.byteOffset; Count = [int]$accessor.count
+        }
+    }
+    $poses = [int](($track.Values | ForEach-Object { $_.Count } | Measure-Object -Maximum).Maximum)
+    if ($poses -lt 1) { return $null }
+
+    # One bone in one pose: x y z, then its turn as x y z w. A bone the poses do not move keeps the
+    # file's standing figures, which are in hundredths of the poses' unit.
     $read = {
-        param([string]$what, [int]$count)
-        $channel = @($animation.channels) | Where-Object { $_.target.node -eq $wrist -and $_.target.path -eq $what } | Select-Object -First 1
-        if (-not $channel) { return }
-        $accessor = @($doc.accessors)[@($animation.samplers)[$channel.sampler].output]
-        $view = @($doc.bufferViews)[$accessor.bufferView]
-        $at = $binary + [int]$view.byteOffset + [int]$accessor.byteOffset
-        0..($count - 1) | ForEach-Object { [BitConverter]::ToSingle($bytes, $at + 4 * $_) }
+        param([int]$index, [int]$pose)
+        $node = $root + $index
+        $out = New-Object 'double[]' 7
+        $out[6] = 1
+        $t = $track["$node translation"]; $r = $track["$node rotation"]
+        if ($t) {
+            $f = [Math]::Min($pose, $t.Count - 1)
+            for ($k = 0; $k -lt 3; $k++) { $out[$k] = [BitConverter]::ToSingle($bytes, $t.At + 4 * (3 * $f + $k)) }
+        } elseif ($nodes[$node].translation) {
+            for ($k = 0; $k -lt 3; $k++) { $out[$k] = 100 * [double]@($nodes[$node].translation)[$k] }
+        }
+        if ($r) {
+            $f = [Math]::Min($pose, $r.Count - 1)
+            for ($k = 0; $k -lt 4; $k++) { $out[3 + $k] = [BitConverter]::ToSingle($bytes, $r.At + 4 * (4 * $f + $k)) }
+        } elseif ($nodes[$node].rotation) {
+            for ($k = 0; $k -lt 4; $k++) { $out[3 + $k] = [double]@($nodes[$node].rotation)[$k] }
+        }
+        return ,$out
     }
-    $p = @(& $read "translation" 3)
-    $q = @(& $read "rotation" 4)
-    if ($p.Count -ne 3 -or $q.Count -ne 4) { return $null }
-    # The file looks down +z and a driver's bones look down -z: half a turn about y, for place and turn.
-    $values = [ordered]@{ px = -$p[0]; py = $p[1]; pz = -$p[2]; qx = $q[2]; qy = $q[3]; qz = -$q[0]; qw = -$q[1] }
-    $out = [ordered]@{}
-    foreach ($name in $values.Keys) {
-        $out[$name] = ([double]$values[$name]).ToString("0.000000", [Globalization.CultureInfo]::InvariantCulture)
+    # How far a bone turns between two poses, in degrees.
+    $turned = {
+        param([double[]]$a, [double[]]$b)
+        $dot = [Math]::Abs($a[3] * $b[3] + $a[4] * $b[4] + $a[5] * $b[5] + $a[6] * $b[6])
+        return 2 * [Math]::Acos([Math]::Min(1.0, $dot)) * 180 / [Math]::PI
     }
-    return $out
+
+    # Where the index fingertip is in a pose, seen from the controller's tracked point: each bone is given
+    # relative to the one before it, so the chain from the wrist is followed out to the tip.
+    $times = {
+        param([double[]]$a, [double[]]$b)       # two turns, one after the other (x y z w)
+        return , @(($a[3] * $b[0] + $a[0] * $b[3] + $a[1] * $b[2] - $a[2] * $b[1]),
+                   ($a[3] * $b[1] - $a[0] * $b[2] + $a[1] * $b[3] + $a[2] * $b[0]),
+                   ($a[3] * $b[2] + $a[0] * $b[1] - $a[1] * $b[0] + $a[2] * $b[3]),
+                   ($a[3] * $b[3] - $a[0] * $b[0] - $a[1] * $b[1] - $a[2] * $b[2]))
+    }
+    $indexTip = {
+        param([int]$pose)
+        $p = @(0.0, 0.0, 0.0); $q = @(0.0, 0.0, 0.0, 1.0)
+        foreach ($b in 1, 6, 7, 8, 9, 10) {
+            $v = & $read $b $pose
+            if ($b -eq 1) { $v = @(-$v[0], $v[1], -$v[2], $v[5], $v[6], -$v[3], -$v[4]) }
+            $moved = & $times (& $times $q @($v[0], $v[1], $v[2], 0.0)) @(-$q[0], -$q[1], -$q[2], $q[3])
+            $p = @(($p[0] + $moved[0]), ($p[1] + $moved[1]), ($p[2] + $moved[2]))
+            $q = & $times $q @($v[3], $v[4], $v[5], $v[6])
+        }
+        return , $p
+    }
+    # The middle of a Touch's grip, seen from the same point (SteamVR's own figure, openxr_grip).
+    $grip = @(-0.007, -0.00182941, 0.1019482)
+    $fromGrip = {
+        param([double[]]$p)
+        return [Math]::Sqrt([Math]::Pow($p[0] - $grip[0], 2) + [Math]::Pow($p[1] - $grip[1], 2) + [Math]::Pow($p[2] - $grip[2], 2))
+    }
+
+    # The pose with the trigger pulled: of the poses in which the thumb and the other fingers stay where
+    # they rest, the one that brings the index fingertip nearest the grip. (Another such pose takes the
+    # finger off the trigger and points it; that one moves the tip away.)
+    $otherBones = @(2, 3, 4) + (11..14) + (16..19) + (21..24)
+    $rest = 0..30 | ForEach-Object { , (& $read $_ 0) }
+    $restTip = & $fromGrip (& $indexTip 0)
+    $trigger = 0; $nearest = 0.002
+    for ($pose = 1; $pose -lt $poses; $pose++) {
+        $others = 0.0
+        foreach ($b in $otherBones) { $others += & $turned $rest[$b] (& $read $b $pose) }
+        if ($others -ge 15) { continue }
+        $nearer = $restTip - (& $fromGrip (& $indexTip $pose))
+        if ($nearer -gt $nearest) { $nearest = $nearer; $trigger = $pose }
+    }
+
+    # As a driver gives them. The file looks down +z and a driver's bones look down -z: half a turn about
+    # y for the bones that hang from the root (the wrist and the five helper bones). The rest are given
+    # relative to the bone before them, and stay as they are.
+    $asDriver = {
+        param([int]$pose)
+        $words = New-Object 'System.Collections.Generic.List[string]'
+        for ($b = 0; $b -le 30; $b++) {
+            $v = & $read $b $pose
+            if ($b -eq 1 -or $b -ge 26) { $v = @(-$v[0], $v[1], -$v[2], $v[5], $v[6], -$v[3], -$v[4]) }
+            foreach ($number in $v) { $words.Add(([double]$number).ToString("0.00000", [Globalization.CultureInfo]::InvariantCulture)) }
+        }
+        return ($words -join " ")
+    }
+    $restWords = & $asDriver 0
+    $numbers = $restWords.Split(" ")
+    $wrist = [ordered]@{}
+    $names = "px", "py", "pz", "qx", "qy", "qz", "qw"
+    for ($k = 0; $k -lt 7; $k++) { $wrist[$names[$k]] = $numbers[7 + $k] }
+    return @{ Wrist = $wrist; Rest = $restWords; Trigger = (& $asDriver $trigger); TriggerPose = $trigger; Poses = $poses }
 }
 
 # The driver's own defaults, in our copy of it: SteamVR's settings file is not touched.
@@ -268,11 +362,16 @@ if ($HandTracking) {
     if (-not $text.Contains($last)) { throw "default.vrsettings no longer has ${last}: the driver changed, look at it again" }
     # A game without bindings for bare hands is told by SteamVR that each hand is an Oculus Touch, and draws
     # its gun and glove for one. hand_pose_like 2: the "controller" sits in the hand exactly as SteamVR's own
-    # pose of a hand on a Touch has it; the numbers are read here from the SteamVR on this PC. Without that
-    # file, hand_pose_like 1: the same from an estimate.
-    $pose = Get-TouchWristPose
+    # pose of a hand on a Touch has it. hand_skeleton 1: the game is given that same hand, holding the
+    # controller, for the glove it draws. The pose is read here from the SteamVR on this PC. Without that
+    # file, hand_pose_like 1 (the same from an estimate) and the wearer's own fingers.
+    $pose = Get-TouchHandPose
     $added = "$last,`r`n    `"prefer_hands`": true,`r`n    `"hand_pose_like`": $(if ($pose) { 2 } else { 1 })"
-    if ($pose) { foreach ($name in $pose.Keys) { $added += ",`r`n    `"touch_wrist_$name`": $($pose[$name])" } }
+    if ($pose) {
+        foreach ($name in $pose.Wrist.Keys) { $added += ",`r`n    `"touch_wrist_$name`": $($pose.Wrist[$name])" }
+        $added += ",`r`n    `"touch_hand_pose`": `"$($pose.Rest)`",`r`n    `"touch_hand_trigger`": `"$($pose.Trigger)`""
+        $added += ",`r`n    `"hand_skeleton`": 1"
+    }
     [IO.File]::WriteAllText($defaults, $text.Replace($last, $added))
 }
 $notes.Add("driver built: $driver (runtime $($nvidia.Runtime.Version) beside it, hand tracking $(if ($HandTracking) { "on, hands stay in control, held as $(if ($pose) { 'SteamVR poses a hand on a Touch' } else { 'an estimate of a hand on a Touch' })" } else { 'as shipped, off' }), refresh rate $(if ($RefreshRate -gt 0) { "held at $RefreshRate Hz" } else { 'guessed' }))")

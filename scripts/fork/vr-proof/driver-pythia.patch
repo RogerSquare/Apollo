@@ -1,16 +1,19 @@
 diff --git a/driver_cloudxr/HandDriver.cpp b/driver_cloudxr/HandDriver.cpp
-index 7d16c66..9583019 100644
+index 7d16c66..43d1451 100644
 --- a/driver_cloudxr/HandDriver.cpp
 +++ b/driver_cloudxr/HandDriver.cpp
-@@ -21,6 +21,7 @@
+@@ -21,6 +21,10 @@
  // SOFTWARE.
  
  #include "pch.h"
++#include <cstdlib>
 +#include <ctime>
++#include <initializer_list>
++#include <vector>
  
  #include "HandDriver.h"
  #include "Tracing.h"
-@@ -420,6 +421,7 @@ namespace {
+@@ -420,6 +424,7 @@ namespace {
                          pose.vecAngularVelocity[2] = velocity.angularVelocity.z;
                      }
  
@@ -18,52 +21,137 @@ index 7d16c66..9583019 100644
                      DirectX::XMVECTOR position, orientation, scale;
                      DirectX::XMMatrixDecompose(&scale, &orientation, &position, m_poseOffset);
                      pose.vecDriverFromHeadTranslation[0] = DirectX::XMVectorGetX(position);
-@@ -561,6 +563,44 @@ namespace {
+@@ -561,6 +566,129 @@ namespace {
                          StorePose(transforms[i], openvrPose);
                      }
  
-+                    // Pythia: the skeleton hangs from the device's pose, and the pose offset moves that pose away
-+                    // from the wrist. Undo the base placement in the skeleton (not the wearer's own adjustment on
-+                    // top of it): the wrist bone then sits, relative to the device's pose, exactly where the game
-+                    // expects the hand of someone holding that controller, so the game's glove stays on the
-+                    // game's gun. With nothing adjusted that is also where the real hand is. The turn goes into
-+                    // the root bone; the shift goes into the bones that hang from the root (the wrist and the
-+                    // five helper bones), because not every game uses a root bone's position.
++                    // Pythia: what the game is given for the hand it draws ("hand_skeleton").
++                    //
++                    // A game with no bindings for bare hands is told the hand is a Touch controller, and draws
++                    // its own glove from this skeleton. Seen in Space Pirate Trainer: such a game takes the
++                    // glove's place and turn from the wrist bone and nothing from the root bone (a real
++                    // controller's driver leaves the root alone), so a turn kept in the root bone came out as a
++                    // glove lying backwards. The root bone is therefore left at rest here, and everything is in
++                    // the bones that hang from it.
++                    //
++                    //   1  a hand holding the controller: SteamVR's own pose of a hand on a Touch, with the index
++                    //      finger pulling the trigger as the wearer pinches. Given exactly as a Touch's driver
++                    //      gives it, so the glove holds the game's gun the way the game's makers saw it.
++                    //   0  the wearer's own fingers, with the wrist where that pose has it.
++                    //   2  out of sight: the hand of 1, a hundred metres down.
 +                    {
-+                        XMVECTOR offsetScale, offsetOrientation, offsetPosition;
-+                        XMMatrixDecompose(&offsetScale, &offsetOrientation, &offsetPosition, m_poseBase);
-+                        auto& root = transforms[BoneRoot];
-+                        const XMVECTOR rootOrientation =
-+                            XMVectorSet(root.orientation.x, root.orientation.y, root.orientation.z, root.orientation.w);
++                        const auto setBone = [&](uint32_t bone, const XMVECTOR& position, const XMVECTOR& orientation) {
++                            transforms[bone].position = {
++                                XMVectorGetX(position), XMVectorGetY(position), XMVectorGetZ(position), 1.f};
++                            transforms[bone].orientation = {XMVectorGetW(orientation),
++                                                            XMVectorGetX(orientation),
++                                                            XMVectorGetY(orientation),
++                                                            XMVectorGetZ(orientation)};
++                        };
++                        const auto bonePosition = [&](uint32_t bone) {
++                            const auto& p = transforms[bone].position;
++                            return XMVectorSet(p.v[0], p.v[1], p.v[2], 0.f);
++                        };
++                        const auto boneOrientation = [&](uint32_t bone) {
++                            const auto& q = transforms[bone].orientation;
++                            return XMVectorSet(q.x, q.y, q.z, q.w);
++                        };
 +
-+                        // "First the root as it was, then the base's turn undone."
-+                        const XMVECTOR orientation =
-+                            XMQuaternionMultiply(rootOrientation, XMQuaternionInverse(offsetOrientation));
-+                        root.orientation = {XMVectorGetW(orientation),
-+                                            XMVectorGetX(orientation),
-+                                            XMVectorGetY(orientation),
-+                                            XMVectorGetZ(orientation)};
++                        if (m_skeletonMode != 0 && LoadGripPose()) {
++                            const float pull = std::clamp(m_indexPinch, 0.f, 1.f);
++                            for (uint32_t i = 0; i < BoneCount; i++) {
++                                XMVECTOR position = XMVectorSet(m_gripPose[i][0], m_gripPose[i][1], m_gripPose[i][2], 0.f);
++                                XMVECTOR orientation =
++                                    XMVectorSet(m_gripPose[i][3], m_gripPose[i][4], m_gripPose[i][5], m_gripPose[i][6]);
++                                if (i >= BoneIndexFinger0 && i <= BoneIndexFinger4) {
++                                    orientation = XMQuaternionSlerp(orientation,
++                                                                    XMVectorSet(m_triggerPose[i][3],
++                                                                                m_triggerPose[i][4],
++                                                                                m_triggerPose[i][5],
++                                                                                m_triggerPose[i][6]),
++                                                                    pull);
++                                }
++                                if (isLeft && i != BoneRoot) {
++                                    // The pose is a right hand's. SteamVR's own way of making a left hand of
++                                    // it (as its Unity plugin mirrors a skeleton): the wrist is mirrored, the
++                                    // first bone of each finger is mirrored and turned half round, and every
++                                    // other bone keeps its turn and has its place reversed.
++                                    const bool startsFinger = i == BoneThumb0 || i == BoneIndexFinger0 ||
++                                                              i == BoneMiddleFinger0 || i == BoneRingFinger0 ||
++                                                              i == BonePinkyFinger0;
++                                    if (i == BoneWrist) {
++                                        position = XMVectorMultiply(position, XMVectorSet(-1.f, 1.f, 1.f, 0.f));
++                                        orientation = XMVectorMultiply(orientation, XMVectorSet(1.f, -1.f, -1.f, 1.f));
++                                    } else if (startsFinger) {
++                                        position = XMVectorMultiply(position, XMVectorSet(-1.f, 1.f, 1.f, 0.f));
++                                        orientation = XMVectorSet(XMVectorGetW(orientation),
++                                                                  -XMVectorGetZ(orientation),
++                                                                  XMVectorGetY(orientation),
++                                                                  -XMVectorGetX(orientation));
++                                    } else {
++                                        position = XMVectorNegate(position);
++                                    }
++                                }
++                                setBone(i, position, orientation);
++                            }
++                        } else {
++                            // The wearer's own fingers. The device's pose is not the wrist any more (the pose
++                            // offset moved it), and the finger bones hang from the wrist bone: give the wrist
++                            // bone the turn the root bone had and the base placement undone (not the wearer's
++                            // own adjustment on top of it). The wrist bone then sits, seen from the device's
++                            // pose, where the pose of a hand on a Touch has it.
++                            XMVECTOR baseScale, baseOrientation, basePosition;
++                            XMMatrixDecompose(&baseScale, &baseOrientation, &basePosition, m_poseBase);
++                            const XMVECTOR undone = XMQuaternionInverse(baseOrientation);
++                            // "First the root's own turn, then the base's turn undone."
++                            const XMVECTOR turn = XMQuaternionMultiply(boneOrientation(BoneRoot), undone);
++                            const XMVECTOR shift = XMVector3Rotate(XMVectorNegate(basePosition), undone);
++                            setBone(BoneWrist,
++                                    XMVectorAdd(shift, XMVector3Rotate(bonePosition(BoneWrist), turn)),
++                                    XMQuaternionMultiply(boneOrientation(BoneWrist), turn));
++                            setBone(BoneRoot, XMVectorZero(), XMQuaternionIdentity());
++                        }
 +
-+                        // The base's shift undone, as the root bone (as it was) sees it.
-+                        const XMVECTOR shift =
-+                            XMVector3Rotate(XMVectorNegate(offsetPosition), XMQuaternionInverse(rootOrientation));
-+                        const uint32_t hangingFromRoot[] = {BoneWrist,
-+                                                            BoneAux_Thumb,
-+                                                            BoneAux_IndexFinger,
-+                                                            BoneAux_MiddleFinger,
-+                                                            BoneAux_RingFinger,
-+                                                            BoneAux_PinkyFinger};
-+                        for (const uint32_t bone : hangingFromRoot) {
-+                            transforms[bone].position.v[0] += XMVectorGetX(shift);
-+                            transforms[bone].position.v[1] += XMVectorGetY(shift);
-+                            transforms[bone].position.v[2] += XMVectorGetZ(shift);
++                        // The five helper bones: where the last knuckle of each finger is, seen from the root.
++                        // Followed out along the finger, so they agree with the bones above whichever hand
++                        // those came from.
++                        const auto follow = [&](uint32_t helper, std::initializer_list<uint32_t> chain) {
++                            XMVECTOR position = XMVectorZero();
++                            XMVECTOR orientation = XMQuaternionIdentity();
++                            for (const uint32_t bone : chain) {
++                                position = XMVectorAdd(position, XMVector3Rotate(bonePosition(bone), orientation));
++                                // "First the bone's own turn, then that of the bones before it."
++                                orientation = XMQuaternionMultiply(boneOrientation(bone), orientation);
++                            }
++                            setBone(helper, position, orientation);
++                        };
++                        follow(BoneAux_Thumb, {BoneWrist, BoneThumb0, BoneThumb1, BoneThumb2});
++                        follow(BoneAux_IndexFinger,
++                               {BoneWrist, BoneIndexFinger0, BoneIndexFinger1, BoneIndexFinger2, BoneIndexFinger3});
++                        follow(BoneAux_MiddleFinger,
++                               {BoneWrist, BoneMiddleFinger0, BoneMiddleFinger1, BoneMiddleFinger2, BoneMiddleFinger3});
++                        follow(BoneAux_RingFinger,
++                               {BoneWrist, BoneRingFinger0, BoneRingFinger1, BoneRingFinger2, BoneRingFinger3});
++                        follow(BoneAux_PinkyFinger,
++                               {BoneWrist, BonePinkyFinger0, BonePinkyFinger1, BonePinkyFinger2, BonePinkyFinger3});
++
++                        if (m_skeletonMode == 2) {
++                            const uint32_t hangingFromRoot[] = {BoneWrist,
++                                                                BoneAux_Thumb,
++                                                                BoneAux_IndexFinger,
++                                                                BoneAux_MiddleFinger,
++                                                                BoneAux_RingFinger,
++                                                                BoneAux_PinkyFinger};
++                            for (const uint32_t bone : hangingFromRoot) {
++                                transforms[bone].position.v[1] -= 100.f;
++                            }
 +                        }
 +                    }
 +
                      vr::VRDriverInput()->UpdateSkeletonComponent(m_components[ComponentSkeleton],
                                                                   vr::VRSkeletalMotionRange_WithController,
                                                                   transforms,
-@@ -605,8 +645,10 @@ namespace {
+@@ -605,8 +733,10 @@ namespace {
                                     TLArg(isLeft ? "Left" : "Right", "Role"),
                                     TLArg(time, "Time"));
  
@@ -75,7 +163,7 @@ index 7d16c66..9583019 100644
                  vr::VRDriverInput()->UpdateScalarComponent(m_components[ComponentIndexPinch], 0.f, 0.0);
                  vr::VRDriverInput()->UpdateScalarComponent(m_components[ComponentGrip], 0.f, 0.0);
                  if (isLeft) {
-@@ -797,7 +839,128 @@ namespace {
+@@ -797,7 +927,176 @@ namespace {
          bool m_isActive = false;
          bool m_isYieldingToController = false;
  
@@ -93,6 +181,8 @@ index 7d16c66..9583019 100644
 +        //                    hand, y toward the thumb, z toward the wrist. Given as the right hand has them.
 +        //   hand_pose_left_pitch and so on: the left hand's own numbers (in the same right-hand terms). Until
 +        //                    they are set, the left hand uses the right hand's.
++        //   hand_skeleton    the hand the game draws: 1 holding the controller, 0 the wearer's own fingers,
++        //                    2 out of sight. See where the skeleton is updated.
 +        //   hand_inputs_paused_until   while the wearer is adjusting: no trigger, grip or menu from the hands
 +        //                    until this time (seconds since 1970). Whoever sets it keeps moving it on.
 +        //
@@ -132,6 +222,14 @@ index 7d16c66..9583019 100644
 +                    vr::VRSettings()->GetInt32("driver_cloudxr", "hand_inputs_paused_until", &error);
 +                m_inputsPaused =
 +                    error == vr::VRSettingsError_None && static_cast<long long>(until) > static_cast<long long>(std::time(nullptr));
++            }
++
++            {
++                // The hand the game draws: 1 holding the controller (also when nothing is set), 0 the
++                // wearer's own fingers, 2 out of sight.
++                vr::EVRSettingsError error = vr::VRSettingsError_None;
++                const int32_t mode = vr::VRSettings()->GetInt32("driver_cloudxr", "hand_skeleton", &error);
++                m_skeletonMode = error == vr::VRSettingsError_None ? mode : 1;
 +            }
 +
 +            // A placement: "a point given in the inner frame, where is it in the outer one".
@@ -195,6 +293,44 @@ index 7d16c66..9583019 100644
 +            m_poseBase = isLeft ? mirrored(base) : base;
 +            m_poseOffset = isLeft ? mirrored(offset) : offset;
 +        }
++
++        // SteamVR's pose of a right hand holding a Touch, and the same with the trigger pulled: for each of
++        // the 31 bones its place (x y z) and turn (x y z w), as a driver gives them. The build reads them from
++        // the SteamVR on this PC into two long settings ("touch_hand_pose", "touch_hand_trigger").
++        bool LoadGripPose() {
++            if (m_gripPoseState == 0) {
++                m_gripPoseState =
++                    ReadPose("touch_hand_pose", m_gripPose) && ReadPose("touch_hand_trigger", m_triggerPose) ? 1 : -1;
++            }
++            return m_gripPoseState > 0;
++        }
++
++        static bool ReadPose(const char* key, float pose[BoneCount][7]) {
++            std::vector<char> words(16384);
++            vr::EVRSettingsError error = vr::VRSettingsError_None;
++            vr::VRSettings()->GetString("driver_cloudxr", key, words.data(), (uint32_t)words.size(), &error);
++            if (error != vr::VRSettingsError_None) {
++                return false;
++            }
++            const char* at = words.data();
++            for (uint32_t bone = 0; bone < BoneCount; bone++) {
++                for (int k = 0; k < 7; k++) {
++                    char* end = nullptr;
++                    const float value = std::strtof(at, &end);
++                    if (end == at) {
++                        return false;
++                    }
++                    pose[bone][k] = value;
++                    at = end;
++                }
++            }
++            return true;
++        }
++
++        float m_gripPose[BoneCount][7] = {};
++        float m_triggerPose[BoneCount][7] = {};
++        int m_gripPoseState = 0;
++        int32_t m_skeletonMode = 1;
 +
          DirectX::XMMATRIX m_poseOffset = DirectX::XMMatrixIdentity();
 +        // The part of the offset that is the placement itself, without the wearer's adjustment.

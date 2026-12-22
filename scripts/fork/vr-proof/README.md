@@ -61,9 +61,14 @@ quarter turn off, at the wrist, pointing about 40 degrees low. `driver-pythia.pa
   pose of a hand on a Touch has it. `build.ps1` reads that pose (seven numbers, `touch_wrist_...`)
   from the SteamVR on this PC, so Valve's figures are not kept in this repo. 1 is the same from an
   estimate, used when the pose file is not there (it was 14 degrees and 3 cm off SteamVR's own).
-- The game's glove stays on the game's gun: the finger skeleton is moved back by the placement, so
-  the wrist bone sits where the game expects the hand of someone holding a Touch. With nothing
-  adjusted that is also where the real hand is.
+- `hand_skeleton`: the hand the game draws from the finger skeleton. 1 (ours): a hand holding the
+  controller, SteamVR's own pose of a hand on a Touch with the index finger pulling the trigger as
+  the wearer pinches (`touch_hand_pose`, `touch_hand_trigger`: 31 bones each, read by `build.ps1`
+  from the same file). It is given exactly as a Touch's driver gives it, root bone at rest, so the
+  glove holds the game's gun as the game's makers saw it. 0: the wearer's own fingers, with the wrist
+  where that pose has it. 2: out of sight. Space Pirate Trainer takes the glove's place and turn
+  from the wrist bone and nothing from the root bone: with a turn kept in the root bone its glove
+  lay backwards on a gun that was itself in the right place.
 - `hand_pose_pitch`, `_yaw`, `_roll` (degrees) and `hand_pose_x`, `_y`, `_z` (metres): the wearer's
   adjustment on top, about the middle of the controller's grip. The right hand's; the left hand
   uses them mirrored until it has its own (`hand_pose_left_...`). Read again every few frames, so
