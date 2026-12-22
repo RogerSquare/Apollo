@@ -13,7 +13,6 @@ Two doors, everything else is refused:
 """
 import datetime
 import os
-import subprocess
 import sys
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -23,7 +22,7 @@ PORT = int(sys.argv[1]) if len(sys.argv) > 1 else 47995
 LIMIT = 64 * 1024
 
 SECTION = "driver_cloudxr"
-TURNS = {"pitch": 60.0, "yaw": 60.0, "roll": 90.0}          # degrees, either way
+TURNS = {"pitch": 89.0, "yaw": 180.0, "roll": 180.0}        # degrees, either way
 SHIFTS = {"x": 0.15, "y": 0.15, "z": 0.15}                  # metres, either way
 LIKE = {"wrist": 0, "touch": 1}
 ONE_AT_A_TIME = threading.Lock()
@@ -36,28 +35,102 @@ def note(address, text):
     return stamp
 
 
+LAST_HANDS = {"timer": None}
+
+
+def remember_hands(address, status, result):
+    """Writes where the numbers stand once changes stop for a second: a drag sends dozens."""
+    if LAST_HANDS["timer"]:
+        LAST_HANDS["timer"].cancel()
+    timer = threading.Timer(1.0, note, (address, "HANDS now (%d): %s" % (status, " ".join(result.split()))))
+    timer.daemon = True
+    LAST_HANDS["timer"] = timer
+    timer.start()
+
+
 def steamvr_is_running():
     """Never start SteamVR from here: only talk to one that is already up."""
-    out = subprocess.run(["tasklist", "/FI", "IMAGENAME eq vrserver.exe", "/NH"], capture_output=True, text=True,
-                         creationflags=0x08000000).stdout
-    return "vrserver.exe" in out
+    import ctypes
+    from ctypes import wintypes
+
+    class Entry(ctypes.Structure):
+        _fields_ = [("dwSize", wintypes.DWORD), ("cntUsage", wintypes.DWORD), ("th32ProcessID", wintypes.DWORD),
+                    ("th32DefaultHeapID", ctypes.c_size_t), ("th32ModuleID", wintypes.DWORD),
+                    ("cntThreads", wintypes.DWORD), ("th32ParentProcessID", wintypes.DWORD),
+                    ("pcPriClassBase", wintypes.LONG), ("dwFlags", wintypes.DWORD),
+                    ("szExeFile", wintypes.WCHAR * 260)]
+
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
+    kernel.Process32FirstW.argtypes = [wintypes.HANDLE, ctypes.POINTER(Entry)]
+    kernel.Process32NextW.argtypes = [wintypes.HANDLE, ctypes.POINTER(Entry)]
+    kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+    snapshot = kernel.CreateToolhelp32Snapshot(0x2, 0)       # the list of processes
+    if snapshot in (None, wintypes.HANDLE(-1).value):
+        return False
+    try:
+        entry = Entry()
+        entry.dwSize = ctypes.sizeof(Entry)
+        found = kernel.Process32FirstW(snapshot, ctypes.byref(entry))
+        while found:
+            if entry.szExeFile.lower() == "vrserver.exe":
+                return True
+            found = kernel.Process32NextW(snapshot, ctypes.byref(entry))
+        return False
+    finally:
+        kernel.CloseHandle(snapshot)
+
+
+class SteamVR:
+    """The line to SteamVR's settings. Kept open for ten seconds after each use: a drag on the
+    headset sends many changes a second, and opening the line each time costs a tenth of a second."""
+    openvr = None
+    is_open = False
+    closer = None
+
+    @classmethod
+    def settings(cls):
+        if cls.closer:
+            cls.closer.cancel()
+            cls.closer = None
+        if not cls.is_open:
+            if not steamvr_is_running():
+                raise RuntimeError("SteamVR is not running")
+            cls.openvr.init(cls.openvr.VRApplication_Utility)
+            cls.is_open = True
+        return cls.openvr.VRSettings()
+
+    @classmethod
+    def close_soon(cls):
+        cls.closer = threading.Timer(10.0, cls.close_now)
+        cls.closer.daemon = True
+        cls.closer.start()
+
+    @classmethod
+    def close_now(cls):
+        with ONE_AT_A_TIME:
+            if cls.is_open:
+                cls.is_open = False
+                try:
+                    cls.openvr.shutdown()
+                except Exception:
+                    pass
 
 
 def hands(body):
     """Reads the hand numbers, after changing those named in `body`. Returns (status, text)."""
-    try:
-        import openvr
-    except ImportError:
-        return 503, "no OpenVR bindings for this Python"
+    if SteamVR.openvr is None:
+        try:
+            import openvr
+        except ImportError:
+            return 503, "no OpenVR bindings for this Python"
+        SteamVR.openvr = openvr
     with ONE_AT_A_TIME:
-        if not steamvr_is_running():
-            return 503, "SteamVR is not running"
         try:
-            openvr.init(openvr.VRApplication_Utility)
+            settings = SteamVR.settings()
         except Exception as error:
-            return 503, "SteamVR did not answer: " + type(error).__name__
+            return 503, str(error) if isinstance(error, RuntimeError) else "SteamVR did not answer: " + type(error).__name__
         try:
-            settings = openvr.VRSettings()
             for line in (body or "").splitlines():
                 name, _, value = line.strip().partition("=")
                 try:
@@ -85,8 +158,17 @@ def hands(body):
             words = next((word for word, number in LIKE.items() if number == like), "wrist")
             return 200, "\n".join(["like=" + words] + ["%s=%.4f" % (name, read(name))
                                                         for name in list(TURNS) + list(SHIFTS)])
+        except Exception as error:
+            # SteamVR went away while the line was open: drop the line, the next request opens a new one.
+            SteamVR.is_open = False
+            try:
+                SteamVR.openvr.shutdown()
+            except Exception:
+                pass
+            return 503, "SteamVR stopped answering: " + type(error).__name__
         finally:
-            openvr.shutdown()
+            if SteamVR.is_open:
+                SteamVR.close_soon()
 
 
 class Sink(BaseHTTPRequestHandler):
@@ -107,8 +189,7 @@ class Sink(BaseHTTPRequestHandler):
         text = self.rfile.read(length).decode("utf-8", "replace")
         if self.path == "/pythia-hands":
             status, result = hands(text)
-            note(self.client_address[0], "HANDS asked: %s\nHANDS now (%d): %s"
-                 % (" ".join(text.split()), status, " ".join(result.split())))
+            remember_hands(self.client_address[0], status, result)
             return self.answer(status, result)
         stamp = note(self.client_address[0], text)
         with open(os.path.join(HERE, "latest.txt"), "w", encoding="utf-8") as f:

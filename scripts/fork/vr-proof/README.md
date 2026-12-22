@@ -61,7 +61,8 @@ quarter turn off, at the wrist, pointing about 40 degrees low. `driver-pythia.pa
   Touch, from SteamVR's own figures for that controller's grip and aim.
 - `hand_pose_pitch`, `_yaw`, `_roll` (degrees) and `hand_pose_x`, `_y`, `_z` (metres): an adjustment
   on top, about the middle of the fist. Given for the right hand, mirrored for the left, and read
-  again a few times a second, so it can be changed while a game runs.
+  again every few frames, so it can be changed while a game runs and the held thing follows a
+  drag on the rings Pythia draws on the hands (VR test screen, "Adjust with rings on my hands").
 - The finger skeleton is moved back by the same amount, so a hand a game draws from it stays on
   the real hand.
 
@@ -70,7 +71,8 @@ OpenVR bindings for Python (`pip install --target <folder> openvr`, then `PYTHON
 
 `test-receiver.py` is the small program the headset's VR test screen talks to on TCP 47995: it
 keeps Pythia's test readings in files beside itself, and its second door (`/pythia-hands`) takes
-the six numbers from the steppers on that screen and hands them to the driver, within limits. It
+the six numbers from that screen's steppers and from the rings and hands them to the driver,
+within limits, keeping its line to SteamVR open for ten seconds so a drag's many changes are quick. It
 never starts SteamVR. Plain text over the home network, no sign-in: for the owner's tests only,
 not for Pythia Host. It needs the same OpenVR bindings.
 
