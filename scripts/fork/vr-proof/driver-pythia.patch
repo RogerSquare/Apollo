@@ -1,5 +1,5 @@
 diff --git a/driver_cloudxr/HandDriver.cpp b/driver_cloudxr/HandDriver.cpp
-index 7d16c66..9dbd82b 100644
+index 7d16c66..90b5ae1 100644
 --- a/driver_cloudxr/HandDriver.cpp
 +++ b/driver_cloudxr/HandDriver.cpp
 @@ -21,6 +21,10 @@
@@ -13,7 +13,7 @@ index 7d16c66..9dbd82b 100644
  
  #include "HandDriver.h"
  #include "Tracing.h"
-@@ -72,6 +76,10 @@ namespace {
+@@ -72,6 +76,15 @@ namespace {
          ComponentIndexPinch,
          ComponentGrip,
          ComponentMenu,
@@ -21,10 +21,47 @@ index 7d16c66..9dbd82b 100644
 +        ComponentMiddlePinch,
 +        ComponentRingPinch,
 +        ComponentPinkyPinch,
++        // Pythia: the thumbstick of our own profile.
++        ComponentStickX,
++        ComponentStickY,
++        ComponentStickClick,
++        ComponentStickTouch,
  
          ComponentCount,
      };
-@@ -169,6 +177,23 @@ namespace {
+@@ -122,8 +135,18 @@ namespace {
+             vr::VRProperties()->SetStringProperty(container, vr::Prop_TrackingSystemName_String, "vrlink");
+ 
+             vr::VRProperties()->SetStringProperty(container, vr::Prop_ManufacturerName_String, "Hand Tracking");
+-            vr::VRProperties()->SetStringProperty(
+-                container, vr::Prop_ControllerType_String, "svl_hand_interaction_augmented");
++            // Pythia: SteamLink's hand profile, as upstream, or one of our own ("hand_profile" 1). SteamLink's
++            // has no thumbstick, and its mapping onto other controllers is Valve's to decide; ours adds a
++            // thumbstick and maps it (pythia_hand_profile.json and pythia_hand_remapping.json, which the
++            // build puts beside this driver's other profiles). Read once: a profile cannot change later.
++            {
++                vr::EVRSettingsError error = vr::VRSettingsError_None;
++                const int32_t profile = vr::VRSettings()->GetInt32("driver_cloudxr", "hand_profile", &error);
++                m_ownProfile = error == vr::VRSettingsError_None && profile == 1;
++            }
++            vr::VRProperties()->SetStringProperty(container,
++                                                  vr::Prop_ControllerType_String,
++                                                  m_ownProfile ? "pythia_hand" : "svl_hand_interaction_augmented");
+             vr::VRProperties()->SetStringProperty(container,
+                                                   vr::Prop_ModelNumber_String,
+                                                   isLeft ? "VRLink Hand Tracker (Left Hand)"
+@@ -131,7 +154,9 @@ namespace {
+             vr::VRProperties()->SetStringProperty(container, vr::Prop_SerialNumber_String, GetSerialNumber());
+             vr::VRProperties()->SetStringProperty(container,
+                                                   vr::Prop_InputProfilePath_String,
+-                                                  "{vrlink}/input/svl_hand_interaction_augmented_input_profile.json");
++                                                  m_ownProfile
++                                                      ? "{cloudxr}/input/pythia_hand_profile.json"
++                                                      : "{vrlink}/input/svl_hand_interaction_augmented_input_profile.json");
+             vr::VRProperties()->SetBoolProperty(container, vr::Prop_DeviceHasNoIMU_Bool, true);
+ 
+             vr::VRProperties()->SetStringProperty(
+@@ -169,6 +194,39 @@ namespace {
                  vr::VRDriverInput()->CreateBooleanComponent(
                      container, "/input/system/click", &m_components[ComponentMenu]);
              }
@@ -45,10 +82,26 @@ index 7d16c66..9dbd82b 100644
 +                                                       &m_components[ComponentPinkyPinch],
 +                                                       vr::VRScalarType_Absolute,
 +                                                       vr::VRScalarUnits_NormalizedOneSided);
++            if (m_ownProfile) {
++                vr::VRDriverInput()->CreateScalarComponent(container,
++                                                           "/input/thumbstick/x",
++                                                           &m_components[ComponentStickX],
++                                                           vr::VRScalarType_Absolute,
++                                                           vr::VRScalarUnits_NormalizedTwoSided);
++                vr::VRDriverInput()->CreateScalarComponent(container,
++                                                           "/input/thumbstick/y",
++                                                           &m_components[ComponentStickY],
++                                                           vr::VRScalarType_Absolute,
++                                                           vr::VRScalarUnits_NormalizedTwoSided);
++                vr::VRDriverInput()->CreateBooleanComponent(
++                    container, "/input/thumbstick/click", &m_components[ComponentStickClick]);
++                vr::VRDriverInput()->CreateBooleanComponent(
++                    container, "/input/thumbstick/touch", &m_components[ComponentStickTouch]);
++            }
  
              // Initialize the OpenXR hand joints tracker.
              {
-@@ -420,6 +445,7 @@ namespace {
+@@ -420,6 +478,7 @@ namespace {
                          pose.vecAngularVelocity[2] = velocity.angularVelocity.z;
                      }
  
@@ -56,7 +109,7 @@ index 7d16c66..9dbd82b 100644
                      DirectX::XMVECTOR position, orientation, scale;
                      DirectX::XMMatrixDecompose(&scale, &orientation, &position, m_poseOffset);
                      pose.vecDriverFromHeadTranslation[0] = DirectX::XMVectorGetX(position);
-@@ -561,6 +587,129 @@ namespace {
+@@ -561,6 +620,129 @@ namespace {
                          StorePose(transforms[i], openvrPose);
                      }
  
@@ -186,7 +239,7 @@ index 7d16c66..9dbd82b 100644
                      vr::VRDriverInput()->UpdateSkeletonComponent(m_components[ComponentSkeleton],
                                                                   vr::VRSkeletalMotionRange_WithController,
                                                                   transforms,
-@@ -605,10 +754,15 @@ namespace {
+@@ -605,10 +787,21 @@ namespace {
                                     TLArg(isLeft ? "Left" : "Right", "Role"),
                                     TLArg(time, "Time"));
  
@@ -200,10 +253,16 @@ index 7d16c66..9dbd82b 100644
 +                vr::VRDriverInput()->UpdateScalarComponent(m_components[ComponentMiddlePinch], 0.f, 0.0);
 +                vr::VRDriverInput()->UpdateScalarComponent(m_components[ComponentRingPinch], 0.f, 0.0);
 +                vr::VRDriverInput()->UpdateScalarComponent(m_components[ComponentPinkyPinch], 0.f, 0.0);
++                if (m_ownProfile) {
++                    vr::VRDriverInput()->UpdateScalarComponent(m_components[ComponentStickX], 0.f, 0.0);
++                    vr::VRDriverInput()->UpdateScalarComponent(m_components[ComponentStickY], 0.f, 0.0);
++                    vr::VRDriverInput()->UpdateBooleanComponent(m_components[ComponentStickClick], false, 0.0);
++                    vr::VRDriverInput()->UpdateBooleanComponent(m_components[ComponentStickTouch], false, 0.0);
++                }
                  if (isLeft) {
                      vr::VRDriverInput()->UpdateBooleanComponent(m_components[ComponentMenu], false, 0.0);
                  }
-@@ -638,7 +792,15 @@ namespace {
+@@ -638,7 +831,22 @@ namespace {
                      // Fallback to gesture detection based on hand joints poses.
                      vr::VRDriverInput()->UpdateScalarComponent(m_components[ComponentIndexPinch], m_indexPinch, 0.0);
                  }
@@ -217,10 +276,17 @@ index 7d16c66..9dbd82b 100644
 +                vr::VRDriverInput()->UpdateScalarComponent(m_components[ComponentMiddlePinch], m_middlePinch, 0.0);
 +                vr::VRDriverInput()->UpdateScalarComponent(m_components[ComponentRingPinch], m_ringPinch, 0.0);
 +                vr::VRDriverInput()->UpdateScalarComponent(m_components[ComponentPinkyPinch], m_pinkyPinch, 0.0);
++                if (m_ownProfile) {
++                    vr::VRDriverInput()->UpdateScalarComponent(m_components[ComponentStickX], m_stickX, 0.0);
++                    vr::VRDriverInput()->UpdateScalarComponent(m_components[ComponentStickY], m_stickY, 0.0);
++                    vr::VRDriverInput()->UpdateBooleanComponent(
++                        m_components[ComponentStickClick], m_stickClickUntil > time, 0.0);
++                    vr::VRDriverInput()->UpdateBooleanComponent(m_components[ComponentStickTouch], m_stickHeld, 0.0);
++                }
                  if (isLeft) {
                      vr::VRDriverInput()->UpdateBooleanComponent(m_components[ComponentMenu], m_indexPalmTouch, 0.0);
                  }
-@@ -706,6 +868,50 @@ namespace {
+@@ -706,6 +914,110 @@ namespace {
                  m_indexPinch = std::max(pinch, m_indexPinch - maxDrop);
              }
  
@@ -268,10 +334,70 @@ index 7d16c66..9dbd82b 100644
 +                m_fist = std::max(fist, m_fist - maxDrop);
 +            }
 +
++            // Pythia: a thumbstick in the air. Holding the ring finger against the thumb takes hold of it where
++            // the hand is; moving the hand from there pushes it: sideways for left and right, up or along the
++            // hand for up, down or back for down. Letting go lets it spring back. A short pinch with no
++            // movement is a click of the stick.
++            {
++                static constexpr float k_Take = 0.6f;                      // The pinch that takes hold.
++                static constexpr float k_LetGo = 0.3f;                     // The pinch that lets go.
++                static constexpr float k_Dead = 0.012f;                    // Metres before the stick leaves its middle.
++                static constexpr float k_Full = 0.06f;                     // Metres for the stick pushed all the way.
++                static constexpr XrDuration k_TapDuration = 350'000'000;   // A pinch shorter than this is a tap.
++                static constexpr XrDuration k_ClickDuration = 150'000'000; // How long a tap holds the click.
++
++                const auto& wrist = joints[XR_HAND_JOINT_WRIST_EXT];
++                const auto& knuckle = joints[XR_HAND_JOINT_MIDDLE_PROXIMAL_EXT];
++                const bool tracked =
++                    Pose::IsPoseValid(wrist.locationFlags) && Pose::IsPoseValid(knuckle.locationFlags);
++
++                if (!m_stickHeld && tracked && m_ringPinch > k_Take) {
++                    m_stickHeld = true;
++                    m_stickOrigin = wrist.pose.position;
++                    m_stickSince = time;
++                    m_stickMost = 0.f;
++                    // "Forward" and "right" for this hold: along the hand as it is now, kept level.
++                    float x = knuckle.pose.position.x - wrist.pose.position.x;
++                    float z = knuckle.pose.position.z - wrist.pose.position.z;
++                    const float level = std::sqrt(x * x + z * z);
++                    if (level > 0.02f) {
++                        x /= level;
++                        z /= level;
++                    } else {
++                        x = 0.f;
++                        z = -1.f;
++                    }
++                    m_stickForward = {x, 0.f, z};
++                    m_stickRight = {-z, 0.f, x};
++                } else if (m_stickHeld && (!tracked || m_ringPinch < k_LetGo)) {
++                    m_stickHeld = false;
++                    if (time - m_stickSince < k_TapDuration && m_stickMost < k_Dead) {
++                        m_stickClickUntil = time + k_ClickDuration;
++                    }
++                }
++
++                m_stickX = 0.f;
++                m_stickY = 0.f;
++                if (m_stickHeld) {
++                    const float dx = wrist.pose.position.x - m_stickOrigin.x;
++                    const float dy = wrist.pose.position.y - m_stickOrigin.y;
++                    const float dz = wrist.pose.position.z - m_stickOrigin.z;
++                    const float x = dx * m_stickRight.x + dz * m_stickRight.z;
++                    const float y = dy + dx * m_stickForward.x + dz * m_stickForward.z;
++                    const float reach = std::sqrt(x * x + y * y);
++                    m_stickMost = std::max(m_stickMost, reach);
++                    if (reach > k_Dead) {
++                        const float push = std::min((reach - k_Dead) / (k_Full - k_Dead), 1.f) / reach;
++                        m_stickX = x * push;
++                        m_stickY = y * push;
++                    }
++                }
++            }
++
              if (isLeft && m_useMenuGesture) {
                  // Tap the palm of one hand with the index of the other hand.
                  static constexpr float k_PressThreshold = 0.75f;           // About 1.25cm.
-@@ -759,6 +965,10 @@ namespace {
+@@ -759,6 +1071,13 @@ namespace {
  
          void ResetHandGestures() {
              m_indexPinch = 0.f;
@@ -279,10 +405,13 @@ index 7d16c66..9dbd82b 100644
 +            m_ringPinch = 0.f;
 +            m_pinkyPinch = 0.f;
 +            m_fist = 0.f;
++            m_stickHeld = false;
++            m_stickX = 0.f;
++            m_stickY = 0.f;
              m_indexPalmTouch = false;
              m_isPalmTapLatched = false;
              m_palmTouchStartTime = 0;
-@@ -797,7 +1007,191 @@ namespace {
+@@ -797,7 +1116,201 @@ namespace {
          bool m_isActive = false;
          bool m_isYieldingToController = false;
  
@@ -468,6 +597,16 @@ index 7d16c66..9dbd82b 100644
 +        float m_ringPinch = 0.f;
 +        float m_pinkyPinch = 0.f;
 +        float m_fist = 0.f;
++        bool m_ownProfile = false;
++        bool m_stickHeld = false;
++        XrVector3f m_stickOrigin = {};
++        XrVector3f m_stickForward = {0.f, 0.f, -1.f};
++        XrVector3f m_stickRight = {1.f, 0.f, 0.f};
++        XrTime m_stickSince = 0;
++        XrTime m_stickClickUntil = 0;
++        float m_stickMost = 0.f;
++        float m_stickX = 0.f;
++        float m_stickY = 0.f;
 +        // What stands in for the grip: 0 nothing (as upstream), 1 the middle finger's pinch, 2 a closed fist.
 +        int32_t m_gripGesture = 1;
 +        int m_poseOffsetCountdown = 0;

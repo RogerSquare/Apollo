@@ -340,6 +340,41 @@ function Get-TouchHandPose {
     return @{ Wrist = $wrist; Rest = $restWords; Trigger = (& $asDriver $trigger); TriggerPose = $trigger; Poses = $poses }
 }
 
+# A controller profile of our own for a bare hand, put beside the driver's other profiles. SteamLink's hand
+# profile, which the driver uses otherwise, has no thumbstick. Ours (hand-profile\ beside this script) adds
+# one and maps it onto the controllers games know. A profile also needs two binding files, one for SteamVR's
+# own menus and one for old games; those are made here from SteamVR's own for a tracked hand, so Valve's
+# files are not kept in this repo. True when everything is in place.
+function Install-HandProfile([string]$Driver) {
+    $own = Join-Path $PSScriptRoot "hand-profile"
+    $pathsFile = Join-Path $env:LOCALAPPDATA "openvr\openvrpaths.vrpath"
+    if (-not (Test-Path $own) -or -not (Test-Path $pathsFile)) { return $false }
+    $runtime = @((Get-Content $pathsFile -Raw | ConvertFrom-Json).runtime)[0]
+    if (-not $runtime) { return $false }
+    $theirs = Join-Path $runtime "drivers\vrlink\resources\input"
+    $menus = Join-Path $theirs "vrcompositor_bindings_svl_hand_interaction_augmented.json"
+    $legacy = Join-Path $theirs "legacy_bindings_svl_hand_interaction_augmented.json"
+    if (-not (Test-Path $menus) -or -not (Test-Path $legacy)) { return $false }
+
+    $to = Join-Path $Driver "resources\input"
+    Copy-Item (Join-Path $own "pythia_hand_profile.json"), (Join-Path $own "pythia_hand_remapping.json") -Destination $to -Force
+    $text = [IO.File]::ReadAllText($menus).Replace("svl_hand_interaction_augmented", "pythia_hand")
+    [IO.File]::WriteAllText((Join-Path $to "vrcompositor_binding_pythia_hand.json"), $text)
+
+    # Old games read a controller's stick as "axis 0": give them the thumbstick there.
+    $stick = ""
+    foreach ($hand in "left", "right") {
+        $stick += '{"inputs":{"position":{"output":"/actions/legacy/in/' + $hand + '_axis0_value"},' +
+            '"click":{"output":"/actions/legacy/in/' + $hand + '_axis0_press"},' +
+            '"touch":{"output":"/actions/legacy/in/' + $hand + '_axis0_touch"}},' +
+            '"mode":"joystick","path":"/user/hand/' + $hand + '/input/thumbstick"},'
+    }
+    $text = [IO.File]::ReadAllText($legacy).Replace("svl_hand_interaction_augmented", "pythia_hand")
+    $text = ([regex]'("sources"\s*:\s*\[)').Replace($text, ('${1}' + $stick), 1)
+    [IO.File]::WriteAllText((Join-Path $to "legacy_binding_pythia_hand.json"), $text)
+    return $true
+}
+
 # The driver's own defaults, in our copy of it: SteamVR's settings file is not touched.
 $defaults = Join-Path $driver "resources\settings\default.vrsettings"
 if (-not (Test-Path $defaults)) { throw "The built driver has no resources\settings\default.vrsettings" }
@@ -372,6 +407,9 @@ if ($HandTracking) {
         $added += ",`r`n    `"touch_hand_pose`": `"$($pose.Rest)`",`r`n    `"touch_hand_trigger`": `"$($pose.Trigger)`""
         $added += ",`r`n    `"hand_skeleton`": 1"
     }
+    # hand_profile 1: the hand goes by a controller profile of our own, which has a thumbstick.
+    $ownProfile = Install-HandProfile $driver
+    if ($ownProfile) { $added += ",`r`n    `"hand_profile`": 1" }
     [IO.File]::WriteAllText($defaults, $text.Replace($last, $added))
 }
 $notes.Add("driver built: $driver (runtime $($nvidia.Runtime.Version) beside it, hand tracking $(if ($HandTracking) { "on, hands stay in control, held as $(if ($pose) { 'SteamVR poses a hand on a Touch' } else { 'an estimate of a hand on a Touch' })" } else { 'as shipped, off' }), refresh rate $(if ($RefreshRate -gt 0) { "held at $RefreshRate Hz" } else { 'guessed' }))")

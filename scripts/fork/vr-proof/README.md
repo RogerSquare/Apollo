@@ -80,6 +80,16 @@ quarter turn off, at the wrist, pointing about 40 degrees low. `driver-pythia.pa
   (`hand_grip_gesture`: 1 the middle finger's pinch, 2 a closed fist, 0 nothing). SteamVR's own
   mapping for a tracked hand hands a Touch game the grip and, as its B or Y button, the little
   finger's pinch. It has no place for a thumbstick or for A and X.
+- `hand_profile` 1: the hand goes by a controller profile of our own (`hand-profile\`: the profile
+  and its mapping onto a Touch, an Index controller and the generic one) with a thumbstick, which
+  SteamLink's hand profile has no place for. `build.ps1` puts them beside the driver's other
+  profiles and makes the two binding files a profile needs (SteamVR's own menus, old games) from
+  SteamVR's own for a tracked hand. 0 or unset: SteamLink's profile, as upstream. Read when SteamVR
+  starts.
+- The thumbstick: hold the ring finger against the thumb and move the hand. Where the hold starts
+  is the stick's middle; 1.2 cm of movement leaves it and 6 cm is all the way. Sideways is left and
+  right, up or along the hand is up, down or back is down. Letting go springs it back; a short
+  pinch with no movement clicks it.
 - `hand_inputs_paused_until`: until that time (seconds since 1970) the hands give the game no
   trigger, grip or menu. Pythia's adjust window keeps moving it on while it is open, so the pinches
   that work the window are not shots; it runs out by itself if the headset goes away.
