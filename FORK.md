@@ -436,6 +436,102 @@ when the stream stops or touch mode is turned off; a leftover file (crash, reboo
 next tray start. Scaling is restored live if the display still exists, otherwise in
 `HKCU\Control Panel\Desktop\PerMonitorSettings`.
 
+## VR games
+
+A VR game chosen in the headset's library starts on the PC with nobody at it, plays in the
+headset, and the PC is put back afterwards. The picture goes through Apple's Foveated Streaming
+(visionOS 26.4 and later) and NVIDIA's CloudXR, not through this host's own video path.
+
+Who does what:
+
+| Part | Runs as | Does |
+| --- | --- | --- |
+| Host (`src/vr_session.*`) | the service | Stands between the headset and the tray: takes requests, reports where the session is, keeps the settings and how each game's hands are held. Makes SteamVR the PC's OpenXR runtime for a session when the owner allows it |
+| Tray (`VrSession.cs`, `VrSteamFiles.cs`) | the signed-in user | Runs the session: SteamVR, the endpoint, the game, and putting SteamVR back |
+| Endpoint (`scripts/fork/vr-proof/endpoint`) | started by the tray | What the headset connects to: Apple's sample endpoint classes without the window, driving NVIDIA's CloudXR |
+| SteamVR driver (`driver-pythia.patch`) | inside SteamVR | Makes the headset a SteamVR headset and bare hands its controllers |
+| Numbers (`scripts/fork/vr-proof/stats`) | started by the tray | Asks SteamVR for the game's frame rate, for the headset's panel |
+
+The last three are built by `scripts/fork/vr-proof/build.ps1` into a folder of the owner's
+choosing (the "VR folder", set on the web UI's VR page). They are MIT-licensed programs of their
+own and NVIDIA's files sit beside them, downloaded from NVIDIA with its licence accepted by the
+PC's owner: none of that is part of this GPL host or of its installer yet.
+
+### A session
+
+1. The headset asks: `GET /vr/start?appid=<Steam app id>` (paired HTTPS port; the device needs
+   the right to launch, and the game has to be in the host's app list as `steam:<id>`).
+2. The tray, which reports to the host once a second (`POST /api/vr/sync`), collects the request.
+   It closes SteamVR, takes a copy of three of its files (the driver list
+   `openvrpaths.vrpath`, `steamvr.vrsettings`, `chaperone_info.vrchap`) into
+   `%LOCALAPPDATA%\Pythia Host\vr-before`, makes ours the only extra driver, gives SteamVR a room
+   for it, and starts the endpoint.
+3. The headset reads `GET /vr` until the stage is `waiting`, then connects to the address and
+   port given there (TCP 55000 by default; a headset that has not met the PC is shown a pairing
+   code in a small window).
+4. Once the headset is connected the tray starts SteamVR, and then the game
+   (`steam://launch/<id>/VR`). Steam is left alone for 90 seconds with a game it was asked to
+   start. A game that closes itself within 90 seconds twice ends the session with a message; a
+   game closed later was quit by the wearer, and the session ends with it.
+5. The session ends on `GET /vr/stop`, from the web UI, when the endpoint dies, or when no
+   headset has been connected for five minutes. The game and SteamVR are closed, the endpoint
+   stopped, and the copy put back byte for byte (checked by SHA-256).
+
+Stages reported by `/vr`: `idle`, `preparing`, `waiting`, `starting`, `playing`, `ending`,
+`failed` (with `message`, in words for the wearer).
+
+### What is put back, and when things go wrong
+
+Other VR software on the PC registers its own SteamVR driver and often owns the OpenXR runtime.
+It has to find both as it left them.
+
+- SteamVR's three files: put back by the tray at the end of every session, and at the tray's
+  next start if a session was cut short (the copy still being there is the sign).
+- The OpenXR runtime (`HKLM\SOFTWARE\Khronos\OpenXR\1\ActiveRuntime`): changed only when "OpenXR
+  games" is on. Put back when the tray reports the session over, when the tray has been silent
+  for 20 seconds, and when the host starts and finds it still changed. Only ever from the value
+  the host set: a change made by something else meanwhile is left alone. The file it is set to
+  comes from the tray and is checked: it has to be `steamxr_win64.json` in the SteamVR folder of
+  a library of the Steam the machine's registry names.
+- Tried by taking things away from a waiting session (2026-12-22): with the endpoint ended, the
+  tray closed the session within a second and said why; with the tray ended, the endpoint and
+  NVIDIA's programs closed by themselves, and the tray put SteamVR's files back when it was
+  started again.
+
+### Hands
+
+Someone without controllers plays with bare hands. The driver places the game's controller
+where SteamVR itself poses a hand on a Touch controller, and the wearer can turn and shift it
+from the headset. The host keeps those numbers, one set for every game and one of its own for
+any game that was adjusted while it ran, and writes the set in use to
+`%ProgramData%\Pythia Host\vr-hands.txt`, which the driver reads while a game runs (SteamVR's
+own settings are put back after every session, so nothing of ours can live there).
+
+`GET /vr/hands` reads them and, for a device with the right to launch, changes what its
+arguments name: `pitch`, `yaw`, `roll` (degrees), `x`, `y`, `z` (metres), the same with `left.`
+in front, `glove` (`grip`, `fingers`, `hidden`), `grip` (`middle`, `fist`, `none`), and `pause`
+(`1` keeps the hands' buttons from the game for eight seconds, `0` gives them back).
+
+### Local API and the web UI
+
+| Route | Does |
+| --- | --- |
+| `GET /api/vr` | Settings, every hold, the session, what the tray found on the PC, the OpenXR runtime now |
+| `POST /api/vr/sync` | The tray's report in; requests and settings out |
+| `POST /api/vr/settings` | `kit` (the VR folder), `address`, `glove`, `grip`, `openxr_switch` |
+| `POST /api/vr/hold` | Set a game's hold (`key`, `right`, `left`) or remove it (`remove`) |
+| `POST /api/vr/stop` | End the session |
+
+Saved in `config\pythia-host-vr.json`. The web UI's VR page shows all of it.
+
+### Not there yet
+
+- The installer does not set up VR: the VR folder is built with `build.ps1` on a PC with the
+  build tools, and the firewall rules for CloudXR are added by `firewall.ps1`.
+- Game sound in the headset has not been checked.
+- Controllers for the headset, vibration, and a gamepad during a VR session.
+- Whether the PC's desk monitor and desk audio rules should apply to VR sessions.
+
 ## Tests
 
 ```powershell

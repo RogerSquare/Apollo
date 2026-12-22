@@ -1,8 +1,15 @@
 # VR proof run
 
 One SteamVR game from this PC in the headset, through Apple's Foveated Streaming and NVIDIA
-CloudXR, before anything is built on that route (`feat-playhouse-vr-proof-001`). These scripts are
-for that test only. They are not how Pythia Host will do it.
+CloudXR, before anything was built on that route (`feat-playhouse-vr-proof-001`). The proof said
+"go on", and Pythia Host now runs VR sessions itself: see "VR games" in `FORK.md` for how.
+
+What is still used from here: `build.ps1`, which builds the pieces Pythia Host's tray runs (the
+endpoint without a window in `endpoint\`, the SteamVR driver with `driver-pythia.patch`, the
+numbers program in `stats\`) into the VR folder, and `firewall.ps1`. The rest (`steamvr.ps1`,
+`host.ps1`, `hands.py`, `test-receiver.py`, Apple's sample window) is the hand-run rig the proof
+was made with, kept for looking into things. Do not use `steamvr.ps1` on a PC where the tray is
+running sessions: both take a copy of SteamVR's files and neither knows of the other's.
 
 Everything lives in one folder, `D:\Pythia-VR` by default. Nothing is installed.
 
