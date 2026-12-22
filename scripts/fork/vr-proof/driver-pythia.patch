@@ -1,5 +1,5 @@
 diff --git a/driver_cloudxr/HandDriver.cpp b/driver_cloudxr/HandDriver.cpp
-index 7d16c66..114c468 100644
+index 7d16c66..ca5e487 100644
 --- a/driver_cloudxr/HandDriver.cpp
 +++ b/driver_cloudxr/HandDriver.cpp
 @@ -21,6 +21,13 @@
@@ -280,12 +280,41 @@ index 7d16c66..114c468 100644
                      }
                      ProcessHandGestures(time, joints, otherJoints, runtimePinch);
                  }
-@@ -605,10 +807,21 @@ namespace {
+@@ -605,10 +807,50 @@ namespace {
                                     TLArg(isLeft ? "Left" : "Right", "Role"),
                                     TLArg(time, "Time"));
  
 -            if (m_ready && m_isYieldingToController) {
-+            if (m_ready && (m_isYieldingToController || m_inputsPaused)) {
++            // Pythia: a pause that has just ended is not over for a hand that is still pinching. The pinch
++            // that put Pythia's panel away, or one begun while it was open, is not the game's: each hand
++            // waits until it has let go of everything once (and not for ever: a hand at rest can look closed).
++            {
++                const bool holding = m_indexPinch > 0.3f || m_middlePinch > 0.3f || m_ringPinch > 0.3f ||
++                                     m_pinkyPinch > 0.3f || m_fist > 0.5f || m_stickHeld || m_padHeld || m_indexPalmTouch;
++                if (m_inputsPaused) {
++                    if (!m_wasPaused) {
++                        DriverLog("Pythia: %s hand's inputs held back", isLeft ? "left" : "right");
++                    }
++                    m_wasPaused = true;
++                    m_waitsForRelease = true;
++                    m_pauseEnded = 0;
++                } else if (m_waitsForRelease) {
++                    if (m_pauseEnded == 0) {
++                        m_pauseEnded = time;
++                    }
++                    const bool longEnough = time - m_pauseEnded > 1500000000ll;
++                    if (!holding || longEnough) {
++                        DriverLog("Pythia: %s hand's inputs given back %lld ms after the pause ended%s",
++                                  isLeft ? "left" : "right",
++                                  (long long)((time - m_pauseEnded) / 1000000),
++                                  holding ? " (still holding something)" : "");
++                        m_waitsForRelease = false;
++                        m_wasPaused = false;
++                    }
++                }
++            }
++
++            if (m_ready && (m_isYieldingToController || m_inputsPaused || m_waitsForRelease)) {
                  // Release all inputs while the controller has priority.
 +                // Pythia: and while the wearer is adjusting how the hand holds things ("hand_inputs_paused_until"):
 +                // the pinches that work the adjustment must not also pull the game's trigger.
@@ -303,7 +332,7 @@ index 7d16c66..114c468 100644
                  if (isLeft) {
                      vr::VRDriverInput()->UpdateBooleanComponent(m_components[ComponentMenu], false, 0.0);
                  }
-@@ -638,7 +851,23 @@ namespace {
+@@ -638,7 +880,23 @@ namespace {
                      // Fallback to gesture detection based on hand joints poses.
                      vr::VRDriverInput()->UpdateScalarComponent(m_components[ComponentIndexPinch], m_indexPinch, 0.0);
                  }
@@ -328,7 +357,7 @@ index 7d16c66..114c468 100644
                  if (isLeft) {
                      vr::VRDriverInput()->UpdateBooleanComponent(m_components[ComponentMenu], m_indexPalmTouch, 0.0);
                  }
-@@ -706,6 +935,203 @@ namespace {
+@@ -706,6 +964,203 @@ namespace {
                  m_indexPinch = std::max(pinch, m_indexPinch - maxDrop);
              }
  
@@ -532,7 +561,7 @@ index 7d16c66..114c468 100644
              if (isLeft && m_useMenuGesture) {
                  // Tap the palm of one hand with the index of the other hand.
                  static constexpr float k_PressThreshold = 0.75f;           // About 1.25cm.
-@@ -759,6 +1185,14 @@ namespace {
+@@ -759,6 +1214,14 @@ namespace {
  
          void ResetHandGestures() {
              m_indexPinch = 0.f;
@@ -547,7 +576,7 @@ index 7d16c66..114c468 100644
              m_indexPalmTouch = false;
              m_isPalmTapLatched = false;
              m_palmTouchStartTime = 0;
-@@ -797,7 +1231,309 @@ namespace {
+@@ -797,7 +1260,315 @@ namespace {
          bool m_isActive = false;
          bool m_isYieldingToController = false;
  
@@ -780,6 +809,9 @@ index 7d16c66..114c468 100644
 +                };
 +                values[trimmed(line.substr(0, equals))] = trimmed(line.substr(equals + 1));
 +            }
++            if (m_handFileTime == 0) {
++                DriverLog("Pythia: hand settings read from %s (%d values)", m_handFile.c_str(), (int)values.size());
++            }
 +            m_handValues = std::move(values);
 +            m_handFileTime = written;
 +        }
@@ -831,6 +863,9 @@ index 7d16c66..114c468 100644
 +        // The part of the offset that is the placement itself, without the wearer's adjustment.
 +        DirectX::XMMATRIX m_poseBase = DirectX::XMMatrixIdentity();
 +        bool m_inputsPaused = false;
++        bool m_wasPaused = false;
++        bool m_waitsForRelease = false;
++        XrTime m_pauseEnded = 0;
 +        float m_middlePinch = 0.f;
 +        float m_ringPinch = 0.f;
 +        float m_pinkyPinch = 0.f;
