@@ -38,6 +38,9 @@ namespace vr_session {
   constexpr std::int64_t pause_seconds = 8;
   /// The companion app reports every second; after this long without a report it counts as gone.
   constexpr std::int64_t companion_alive_seconds = 6;
+  /// A companion app silent for this long is taken to be gone for good, session and all: what
+  /// only it could have asked to be put back is then put back without it.
+  constexpr std::int64_t companion_gone_seconds = 20;
   /// How long a start that was asked for counts as under way before the companion app says so itself.
   constexpr std::int64_t asked_seconds = 6;
   /// The name the hold for every game without its own is kept under.
@@ -124,6 +127,13 @@ namespace vr_session {
      * @return The file to make it, or empty to leave it. Remembers what to put back.
      */
     std::string openxr_wanted(const std::string &current, const std::string &steamvr, std::int64_t now);
+
+    /**
+     * @brief The same question when the companion app has gone silent in the middle of a session
+     *        (it crashed, or its user signed out): nobody will come to say the session is over.
+     * @return The file to put back once it has been silent for companion_gone_seconds, else empty.
+     */
+    std::string openxr_abandoned(const std::string &current, std::int64_t now);
     /// The name of the hold a session for `app_id` uses: its own if it has one, else the default.
     std::string hold_key(int app_id) const;
     hands_t hold_for(int app_id) const;

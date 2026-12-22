@@ -224,6 +224,28 @@ TEST(VrOpenXr, WaitsForTheCompanionAppBeforePuttingBack) {
   EXPECT_EQ(store.openxr_before, "C:\\Other\\other.json");
 }
 
+TEST(VrOpenXr, IsPutBackWithoutTheCompanionAppOnceItHasBeenSilentLongEnough) {
+  const std::string other = "C:\\Other\\other.json";
+  const std::string steamvr = "D:\\SteamVR\\steamxr_win64.json";
+  auto store = reported("playing", 620980);
+  store.openxr_switch = true;
+  EXPECT_EQ(store.openxr_wanted(other, steamvr, now), steamvr);
+
+  // A missed report or two is not a companion app that has gone.
+  EXPECT_EQ(store.openxr_abandoned(steamvr, now + vr_session::companion_gone_seconds - 1), "");
+  EXPECT_EQ(store.openxr_before, other);
+  EXPECT_EQ(store.openxr_abandoned(steamvr, now + vr_session::companion_gone_seconds), other);
+  EXPECT_EQ(store.openxr_before, "");
+  // Once, and nothing is left to do when it comes back.
+  EXPECT_EQ(store.openxr_abandoned(other, now + 60), "");
+  store.sync({{"state", {{"stage", "idle"}}}}, now + 61);
+  EXPECT_EQ(store.openxr_wanted(other, steamvr, now + 61), "");
+
+  // Nothing was changed: nothing to put back, however long the silence.
+  auto untouched = reported("playing", 620980);
+  EXPECT_EQ(untouched.openxr_abandoned(other, now + 600), "");
+}
+
 TEST(VrStatus, PassesOnNumbersAndNothingElse) {
   auto store = reported("playing", 418650);
   store.state["stats"] = {{"fps", 90}, {"gpu", 46.5}, {"note", "not a number"}, {"nested", {{"a", 1}}}};

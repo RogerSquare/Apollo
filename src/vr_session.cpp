@@ -8,12 +8,14 @@
 // standard includes
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <ctime>
 #include <fstream>
 #include <mutex>
 #include <sstream>
+#include <thread>
 #include <utility>
 
 #ifdef _WIN32
@@ -233,7 +235,7 @@ namespace vr_session {
   std::string store_t::openxr_wanted(const std::string &current, const std::string &steamvr, std::int64_t now) {
     if (session_active(now)) {
       if (!openxr_switch || steamvr.empty() || current == steamvr) {
-        return {};
+      return {};
       }
       // What was there before the first change is what goes back, however often this is asked.
       if (openxr_before.empty()) {
@@ -245,6 +247,16 @@ namespace vr_session {
     // No session (or nobody to say there is one): put back what was changed, once. Only from
     // what it was changed to: if something else has changed it since, that is not ours to undo.
     if (openxr_before.empty() || !companion_alive(now)) {
+      return {};
+    }
+    const auto back = current == openxr_set ? openxr_before : std::string {};
+    openxr_before.clear();
+    openxr_set.clear();
+    return back;
+  }
+
+  std::string store_t::openxr_abandoned(const std::string &current, std::int64_t now) {
+    if (openxr_before.empty() || synced_at == 0 || now - synced_at < companion_gone_seconds) {
       return {};
     }
     const auto back = current == openxr_set ? openxr_before : std::string {};
@@ -586,7 +598,7 @@ namespace vr_session {
 
     std::wstring wide(const std::string &text) {
       if (text.empty()) {
-        return {};
+      return {};
       }
       const int size = MultiByteToWideChar(CP_UTF8, 0, text.data(), (int) text.size(), nullptr, 0);
       std::wstring out(size, L'\0');
@@ -596,7 +608,7 @@ namespace vr_session {
 
     std::string narrow(const std::wstring &text) {
       if (text.empty()) {
-        return {};
+      return {};
       }
       const int size = WideCharToMultiByte(CP_UTF8, 0, text.data(), (int) text.size(), nullptr, 0, nullptr, nullptr);
       std::string out(size, '\0');
@@ -607,7 +619,7 @@ namespace vr_session {
     std::string read_registry(HKEY root, const wchar_t *key, const wchar_t *name, REGSAM view = 0) {
       HKEY opened = nullptr;
       if (RegOpenKeyExW(root, key, 0, KEY_QUERY_VALUE | view, &opened) != ERROR_SUCCESS) {
-        return {};
+      return {};
       }
       wchar_t value[1024] = {};
       DWORD size = sizeof(value) - sizeof(wchar_t);
@@ -615,7 +627,7 @@ namespace vr_session {
       const auto result = RegQueryValueExW(opened, name, nullptr, &type, (BYTE *) value, &size);
       RegCloseKey(opened);
       if (result != ERROR_SUCCESS || (type != REG_SZ && type != REG_EXPAND_SZ)) {
-        return {};
+      return {};
       }
       return narrow(value);
     }
@@ -665,7 +677,7 @@ namespace vr_session {
     /// The name a runtime file gives itself ("SteamVR"), or the file's folder when it gives none.
     std::string openxr_name(const std::string &file) {
       if (file.empty()) {
-        return {};
+      return {};
       }
       try {
         std::ifstream in(as_path(file));
@@ -786,6 +798,27 @@ namespace vr_session {
       // A file that cannot be read is as good as none: the owner sets things again in the web UI.
     }
     write_hands();
+    // A companion app that dies in the middle of a session cannot say the session is over. Look
+    // every few seconds, for as long as the host runs, whether that has happened.
+    static std::once_flag watching;
+    std::call_once(watching, [] {
+      std::thread([] {
+        for (;;) {
+          std::this_thread::sleep_for(std::chrono::seconds(5));
+          std::lock_guard lock {store_mutex};
+          if (store.openxr_before.empty()) {
+            continue;
+          }
+          const auto back = store.openxr_abandoned(openxr_current(), now_seconds());
+          if (!back.empty()) {
+            openxr_write(back);
+          }
+          if (store.openxr_before.empty()) {
+            save();
+          }
+        }
+      }).detach();
+    });
     // The host stopped while a session had the PC's OpenXR runtime at SteamVR. Nobody may come
     // to say that session is over, so it goes back now; a session that is in fact still running
     // has it changed again at the companion app's next report, a second from now.
