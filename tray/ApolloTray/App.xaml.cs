@@ -131,7 +131,7 @@ public partial class App : Application
 
         _api = new ApolloApi();
         _touch = new TouchMode();
-        _flyout = new FlyoutWindow(_api);
+        _flyout = new FlyoutWindow(_api, PcCheck.HandoffPresent());
         _flyout.RefreshRequested += () => _ = PollAsync();
 
         _tray = new TrayIcon();
@@ -235,7 +235,7 @@ public partial class App : Application
             $"vr games: SteamVR lists {listed.Count} installed; Steam's store was asked about {asked} game(s) just now{(vrError == null ? "" : " (" + vrError + ")")}; answers are kept for {SteamVr.Stored().Kinds.Count}",
             $"vr games, only in a headset: {VrNames(vr, VrKind.Only, names)}",
             $"vr games, also on a screen: {VrNames(vr, VrKind.Supported, names)}",
-            $"streaming devices are told: {System.Text.Json.JsonSerializer.Serialize(ApolloApi.SetupFor(steam, vrFacts))}",
+            $"streaming devices are told: {System.Text.Json.JsonSerializer.Serialize(ApolloApi.SetupFor(steam, vrFacts, PcCheck.HandoffPresent()))}",
             $"streaming devices are told, vr: {System.Text.Json.JsonSerializer.Serialize(ApolloApi.VrFor(vr))}",
             $"first start for this account: {SetupState.FirstStartForThisAccount()}",
             "",
@@ -465,9 +465,11 @@ public partial class App : Application
         var facts = new SteamFacts(steam != null, account != null, here.Count, hasKey, owned.Count, missing.Count);
         IReadOnlyDictionary<int, VrKind> vr = steam == null ? new Dictionary<int, VrKind>() : SteamVr.Among(VrCandidates(here, owned), steam);
         var vrFacts = SteamVr.Facts(steam, here, vr, _vrKitWhole);
-        var mark = $"{facts}|{fetched:o}|{missing.Count}|{string.Join(",", here.OrderBy(g => g.Source, StringComparer.Ordinal).Select(g => $"{g.Source}@{g.LastPlayed}"))}|{string.Join(",", favorites.OrderBy(f => f))}|{vrFacts}|{string.Join(",", vr.Select(g => $"{g.Key}:{g.Value}"))}";
+        // Whether the desk sound setting does anything on this PC goes with it: a device leaves the control out where it does not.
+        var deskSound = PcCheck.HandoffPresent();
+        var mark = $"{deskSound}|{facts}|{fetched:o}|{missing.Count}|{string.Join(",", here.OrderBy(g => g.Source, StringComparer.Ordinal).Select(g => $"{g.Source}@{g.LastPlayed}"))}|{string.Join(",", favorites.OrderBy(f => f))}|{vrFacts}|{string.Join(",", vr.Select(g => $"{g.Key}:{g.Value}"))}";
         if (mark == _librarySent) return;
-        if (await _api.SetLibraryAsync(missing, here, favorites, facts, vr, vrFacts))
+        if (await _api.SetLibraryAsync(missing, here, favorites, facts, vr, vrFacts, deskSound))
         {
             var first = _librarySent == null;
             _librarySent = mark;
