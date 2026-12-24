@@ -129,7 +129,7 @@
           <button type="button" :aria-pressed="globalPolicy.display === 'exclusive' ? 'true' : 'false'" @click="setGlobal({ display: 'exclusive' })">{{ $t('fork.off') }}</button>
         </div>
       </div>
-      <div class="fl-row">
+      <div class="fl-row" v-if="deskSound">
         <svg class="row-icon" width="20" height="20" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.3" aria-hidden="true"><path d="M3 7h2.5L9 4v10l-3.5-3H3z"/><path d="M12 6.5a3.5 3.5 0 0 1 0 5M14 4.5a6.4 6.4 0 0 1 0 9"/></svg>
         <div class="fl-row-text">
           <div class="fl-row-title">{{ $t('fork.desk_audio') }}</div>
@@ -192,7 +192,7 @@
             </select>
           </div>
 
-          <div class="exp-row">
+          <div class="exp-row" v-if="deskSound">
             <div class="fl-row-text">
               <label class="fl-row-title" :for="'aud-' + c.uuid">{{ $t('fork.desk_audio') }}</label>
               <div class="fl-row-desc">{{ $t('fork.override_desc') }}</div>
@@ -424,6 +424,8 @@
         permissionGroups,
         clients: [],
         globalPolicy: { display: 'stock', mute_wavelink: false, touch_scale: 0 },
+        // False once the PC has said nothing on it acts on the desk audio setting: its rows are left out.
+        deskSound: true,
         touchScales: [0, 125, 150, 175, 200],
         unpairAllPressed: false,
         unpairAllStatus: null,
@@ -533,7 +535,9 @@
       // ---- defaults ------------------------------------------------------------------------
       async refreshPolicy() {
         try {
-          this.globalPolicy = (await getSession()).global
+          const session = await getSession()
+          this.globalPolicy = session.global
+          this.deskSound = session.desk_sound !== false
         } catch (e) {
           console.error(e)
         }
@@ -567,7 +571,7 @@
           parts.push(this.$t('fork.uses_defaults'))
         } else {
           if (d !== 'inherit') parts.push(d === 'exclusive' ? this.$t('fork.monitor_off') : d === 'primary' ? this.$t('fork.monitor_on') : this.$t('fork.monitor_stock'))
-          if (m !== 'inherit') parts.push(m === 'on' ? this.$t('fork.desk_audio_off') : this.$t('fork.desk_audio_on'))
+          if (m !== 'inherit' && this.deskSound) parts.push(m === 'on' ? this.$t('fork.desk_audio_off') : this.$t('fork.desk_audio_on'))
           if (t !== 'inherit') parts.push(t === 'off' ? this.$t('fork.touch_off') : this.$t('fork.touch_summary', { n: t }))
         }
         parts.push(this.accessLabel(c.perm))

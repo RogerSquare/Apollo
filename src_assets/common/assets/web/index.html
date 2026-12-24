@@ -55,7 +55,7 @@
           </button>
           <div class="fl-muted text-center" style="font-size: 12px;">{{ monitorLabel }}</div>
         </div>
-        <div class="d-flex flex-column gap-2">
+        <div class="d-flex flex-column gap-2" v-if="deskSound">
           <button type="button" class="fl-tile" :aria-pressed="audioOn ? 'true' : 'false'" :disabled="busy" @click="toggleAudio">
             <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><path d="M3 7h2.5L9 4v10l-3.5-3H3z"/><path v-if="audioOn" d="M12 6.5a3.5 3.5 0 0 1 0 5M14 4.5a6.4 6.4 0 0 1 0 9"/><path v-else d="m12 7 4 4M16 7l-4 4"/></svg>
             <span>{{ $t('fork.desk_audio') }}</span>
@@ -264,7 +264,7 @@
           parts.push(this.$t('fork.uses_defaults'))
         } else {
           if (display) parts.push(display === 'exclusive' ? this.$t('fork.monitor_off') : display === 'primary' ? this.$t('fork.monitor_on') : this.$t('fork.monitor_stock'))
-          if (mute) parts.push(mute === 'on' ? this.$t('fork.desk_audio_off') : this.$t('fork.desk_audio_on'))
+          if (mute && this.deskSound) parts.push(mute === 'on' ? this.$t('fork.desk_audio_off') : this.$t('fork.desk_audio_on'))
           if (touch) parts.push(touch === 'off' ? this.$t('fork.touch_off') : this.$t('fork.touch_summary', { n: touch }))
         }
         return parts.join(' · ')
@@ -282,6 +282,9 @@
       },
       monitorOn() { return this.policy.display !== 'exclusive' },
       audioOn() { return !this.policy.mute_wavelink },
+      // The desk audio setting is only stored here; another program on the PC acts on it. Where
+      // the PC has said none does, its controls are left out. A PC that has not said keeps them.
+      deskSound() { return this.session?.desk_sound !== false },
       touchOn() { return (this.policy.touch_scale || 0) > 0 },
       displayApplies() { return !this.live || this.session.app.virtual_display },
       heroTitle() {

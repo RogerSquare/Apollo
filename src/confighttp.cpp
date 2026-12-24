@@ -1282,7 +1282,7 @@ namespace confighttp {
       };
     }
 
-    return {
+    nlohmann::json answer = {
       {"status", true},
       {"host_name", config::nvhttp.sunshine_name},
       {"streaming", !sessions.empty()},
@@ -1292,6 +1292,12 @@ namespace confighttp {
       // fork: installs that paired clients have asked for and no companion app has taken yet
       {"install_requests", nvhttp::install_request_count()},
     };
+    // fork: whether the desk audio setting does anything on this PC, once the companion app has
+    // said. The web UI leaves its desk audio controls out when it does not.
+    if (auto sound = nvhttp::desk_sound()) {
+      answer["desk_sound"] = *sound;
+    }
+    return answer;
   }
 
   /**
