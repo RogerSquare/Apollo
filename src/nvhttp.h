@@ -362,6 +362,14 @@ namespace nvhttp {
   bool set_owned_library(const std::string &json);
 
   /**
+   * @brief Whether anything on this PC acts on the desk sound setting (`mute_wavelink`), which
+   *        the host only stores. The companion app says so in `setup.desk.sound` of the library
+   *        it reports; where nothing acts on it, the controls for it are left out.
+   * @return Unset until a companion app has said.
+   */
+  std::optional<bool> desk_sound();
+
+  /**
    * @brief Install requests made by paired clients over /library/install since the last call,
    *        for the companion app to act on. Each is an app id from the list above.
    */

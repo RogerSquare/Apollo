@@ -102,7 +102,7 @@
         </Grid>
 
         <!-- quick toggles -->
-        <Grid Margin="16,18,16,0">
+        <Grid x:Name="Tiles" Margin="16,18,16,0">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*"/>
                 <ColumnDefinition Width="8"/>
@@ -115,13 +115,14 @@
                               AutomationProperties.Name="Desk monitor" Click="Monitor_Click"/>
                 <TextBlock x:Name="MonitorLabel" Style="{StaticResource TileLabel}"/>
             </StackPanel>
-            <StackPanel Grid.Column="2">
+            <!-- desk audio: only where something on this PC acts on it (taken out in code otherwise) -->
+            <StackPanel x:Name="AudioPanel" Grid.Column="2">
                 <ToggleButton x:Name="AudioTile" Style="{StaticResource Tile}"
                               AutomationProperties.Name="Desk audio" Click="Audio_Click"/>
                 <TextBlock x:Name="AudioLabel" Style="{StaticResource TileLabel}"/>
             </StackPanel>
             <!-- touch mode: bigger scaling + a roomier taskbar on the stream (scale: right-click menu or web UI) -->
-            <StackPanel Grid.Column="4">
+            <StackPanel x:Name="TouchPanel" Grid.Column="4">
                 <ToggleButton x:Name="TouchTile" Style="{StaticResource Tile}" Content="&#xE7C9;"
                               AutomationProperties.Name="Touch mode" Click="Touch_Click"/>
                 <TextBlock x:Name="TouchLabel" Style="{StaticResource TileLabel}"/>

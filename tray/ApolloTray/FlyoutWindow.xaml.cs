@@ -19,10 +19,21 @@ public partial class FlyoutWindow : Window
     /// <summary>Ask the app to re-poll now (after a change, or when opening).</summary>
     public event Action? RefreshRequested;
 
-    public FlyoutWindow(ApolloApi api)
+    /// <param name="deskSound">
+    /// Whether anything on this PC acts on the desk audio setting (<see cref="PcCheck.HandoffPresent"/>).
+    /// Where nothing does, its tile is left out and the other two share the row.
+    /// </param>
+    public FlyoutWindow(ApolloApi api, bool deskSound = true)
     {
         InitializeComponent();
         _api = api;
+        if (!deskSound)
+        {
+            AudioPanel.Visibility = Visibility.Collapsed;
+            System.Windows.Controls.Grid.SetColumn(TouchPanel, 2);
+            Tiles.ColumnDefinitions[3].Width = new GridLength(0);
+            Tiles.ColumnDefinitions[4].Width = new GridLength(0);
+        }
         SourceInitialized += (_, _) => Native.ApplyAcrylic(this);
         Deactivated += (_, _) => HideFlyout();
         PreviewKeyDown += (_, e) => { if (e.Key == Key.Escape) HideFlyout(); };
@@ -65,6 +76,36 @@ public partial class FlyoutWindow : Window
     {
         _status = status;
         if (!_busy) Render();
+    }
+
+    /// <summary>The quick toggles that are showing, by name, for the checks that read it.</summary>
+    internal string TilesShown() => string.Join(", ", new (UIElement Panel, string Name)[] { (MonitorTile, "Desk monitor"), (AudioPanel, "Desk audio"), (TouchPanel, "Touch mode") }
+        .Where(t => t.Panel.Visibility == Visibility.Visible).Select(t => t.Name));
+
+    /// <summary>
+    /// The popup's content as a picture, without the window ever being shown (see the setup
+    /// window's own). Its real background is the desktop behind it, so a plain dark one stands in.
+    /// </summary>
+    internal void SaveAsPicture(string file)
+    {
+        const double width = 360;
+        Root.Measure(new Size(width, double.PositiveInfinity));
+        var height = Root.DesiredSize.Height;
+        Root.Arrange(new Rect(0, 0, width, height));
+        Root.UpdateLayout();
+        var drawing = new DrawingVisual();
+        using (var context = drawing.RenderOpen())
+        {
+            context.DrawRectangle(new SolidColorBrush(Color.FromRgb(0x20, 0x20, 0x20)), null, new Rect(0, 0, width, height));
+            context.DrawRectangle(new VisualBrush(Root) { Stretch = Stretch.None, AlignmentX = AlignmentX.Left, AlignmentY = AlignmentY.Top }, null, new Rect(0, 0, width, height));
+        }
+        var picture = new System.Windows.Media.Imaging.RenderTargetBitmap((int)(width * 2), (int)(height * 2), 192, 192, PixelFormats.Pbgra32);
+        picture.Render(drawing);
+        var png = new System.Windows.Media.Imaging.PngBitmapEncoder();
+        png.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(picture));
+        System.IO.Directory.CreateDirectory(System.IO.Path.GetDirectoryName(file)!);
+        using var stream = System.IO.File.Create(file);
+        png.Save(stream);
     }
 
     void Render()

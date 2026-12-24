@@ -1756,6 +1756,9 @@ namespace nvhttp {
   static std::string owned_library_json;
   static std::set<int> owned_library_ids;
   static std::vector<int> install_requests;
+  // Whether anything on this PC acts on the desk sound setting, as the companion app says in the
+  // setup part of its answer. Unset until one has said.
+  static std::optional<bool> owned_library_desk_sound;
 
   bool set_owned_library(const std::string &json) {
     try {
@@ -1769,13 +1772,26 @@ namespace nvhttp {
           ids.insert(game["appid"].get<int>());
         }
       }
+      std::optional<bool> desk_sound;
+      if (tree.contains("setup") && tree["setup"].is_object()) {
+        const auto &setup = tree["setup"];
+        if (setup.contains("desk") && setup["desk"].is_object() && setup["desk"].contains("sound") && setup["desk"]["sound"].is_boolean()) {
+          desk_sound = setup["desk"]["sound"].get<bool>();
+        }
+      }
       std::lock_guard lg {owned_library_mutex};
       owned_library_json = tree.dump();
       owned_library_ids = std::move(ids);
+      owned_library_desk_sound = desk_sound;
       return true;
     } catch (std::exception &) {
       return false;
     }
+  }
+
+  std::optional<bool> desk_sound() {
+    std::lock_guard lg {owned_library_mutex};
+    return owned_library_desk_sound;
   }
 
   std::vector<int> take_install_requests() {

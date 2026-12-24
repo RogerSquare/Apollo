@@ -11,7 +11,10 @@ param(
     [string]$Server = 'localhost',
     # Every Moonlight client sends this same id.
     [string]$UniqueId = '0123456789ABCDEF',
-    [int]$WaitSeconds = 120
+    [int]$WaitSeconds = 120,
+    # A path to ask for over the encrypted port once paired, as the device ('library'). Its
+    # answer goes to the log on one line beginning ANSWER:.
+    [string]$Then = ''
 )
 $ErrorActionPreference = 'Stop'
 
@@ -127,6 +130,22 @@ try {
 
     # Over the encrypted port, as the paired device, with its certificate.
     $secure = "https://${Server}:47984"
+    if ($Then) {
+        # Asked in place of the check below, not after it: this stand-in gets one request
+        # through on the encrypted port (see the note further down).
+        try {
+            $req = [Net.WebRequest]::Create("$secure/${Then}?uniqueid=$UniqueId")
+            $req.Timeout = 30000
+            [void]$req.ClientCertificates.Add($cert)
+            $resp = $req.GetResponse()
+            try { $text = (New-Object IO.StreamReader($resp.GetResponseStream())).ReadToEnd() } finally { $resp.Close() }
+            Say ('ANSWER: ' + ($text -replace '\s+', ' '))
+        } catch {
+            Say "ANSWER: failed: $($_.Exception.Message)"
+        }
+        Say 'RESULT: paired'
+        exit 0
+    }
     $fifth = Get-Answer "$secure/pair?uniqueid=$UniqueId&devicename=$([Uri]::EscapeDataString($Name))&updateState=1&phrase=pairchallenge" 30 $cert
     Say "encrypted port says paired=$($fifth.root.paired)"
     # Nothing more is asked over the encrypted port. A second request from this client (the

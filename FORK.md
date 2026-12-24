@@ -179,6 +179,16 @@ certificate, so the attempt after a wrong PIN failed once more).
 Live changes switch topology in place (stock <-> primary <-> exclusive); a change made while paused is
 applied on resume. `mute_wavelink` is state only in Apollo; Handoff acts on it.
 
+Where nothing acts on it (any PC without Handoff), its controls are left out everywhere, since they
+would change nothing: the host already moves the game's sound to the device by itself. The tray is
+what knows (`PcCheck.HandoffPresent`), and says so in the library it reports: `setup.desk.sound`,
+true or false. From there:
+- a streaming device reads it in `GET /library` and leaves out its own desk speakers control;
+- the host keeps it (`nvhttp::desk_sound`) and `GET /api/session` carries `desk_sound` once a tray
+  has said; the web UI then leaves out the Desk audio tile on Home and the Desk audio rows on Devices;
+- the tray's flyout leaves out its Desk audio tile, and the setup window its speakers question.
+A host that no tray has reported to says nothing, and everything shows as before.
+
 ### A device's own policy (`/hostpolicy`, paired HTTPS port)
 
 The endpoints above only answer on loopback, so a streaming device could not change its own settings.
@@ -308,7 +318,8 @@ C# .NET 10 WPF (Fluent) tray app in the same style as Handoff: left-click opens 
 right-click a native menu. Talks to Apollo only through the local token API above.
 
 - Flyout: who's streaming (resolution, fps, codec, bitrate, duration) + Disconnect; **Desk monitor**
-  tile (on = `primary`, off = `exclusive`) and **Desk audio** tile (`mute_wavelink`, acted on by Handoff).
+  tile (on = `primary`, off = `exclusive`) and **Desk audio** tile (`mute_wavelink`, acted on by Handoff;
+  left out where Handoff is not installed).
   While something runs the tiles change the session live and save it for that device; when idle they
   set the global defaults. Pair a device: PIN + name -> `POST /api/pin`.
 - When a device connects the flyout opens by itself on the **streamed display** (from `app.display_name`

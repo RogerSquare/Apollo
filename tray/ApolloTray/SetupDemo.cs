@@ -170,6 +170,16 @@ static class SetupShots
 
         await Shot("ready", Pc(b => { b.Host = paired; b.SteamNow = SetupScenes.Steam23Key; b.Policy = new("exclusive", false); }), SetupWindow.Page.Ready);
         await Shot("ready-nothing-yet", Pc(b => { b.SteamNow = SteamFacts.None; b.Policy = new("primary", false); b.StartsWithWindowsNow = false; }), SetupWindow.Page.Ready);
+
+        // The popup by the clock, on a PC where the desk audio setting does something and on one
+        // where it does not (most PCs: the tile is left out).
+        foreach (var (name, deskSound) in new[] { ("popup-with-desk-audio", true), ("popup-without-desk-audio", false) })
+        {
+            var popup = new FlyoutWindow(new ApolloApi(), deskSound);
+            popup.SetStatus(new ApolloStatus(true, null, null, "exclusive", true, 0));
+            popup.SaveAsPicture(Path.Combine(folder, $"{++n:00}-{name}.png"));
+            popup.Close();
+        }
     }
 }
 
@@ -198,6 +208,18 @@ static class SetupSelfTest
 
         try
         {
+            // ---- the desk audio setting, only where something acts on it -----------------------
+            var told = System.Text.Json.JsonSerializer.Serialize(ApolloApi.SetupFor(SetupScenes.Steam23, VrFacts.None, false));
+            Check("devices are told when the desk sound setting does nothing here", told.Contains("\"desk\":{\"sound\":false}"), told);
+            told = System.Text.Json.JsonSerializer.Serialize(ApolloApi.SetupFor(SetupScenes.Steam23, VrFacts.None, true));
+            Check("devices are told when it does", told.Contains("\"desk\":{\"sound\":true}"), told);
+            var popup = new FlyoutWindow(new ApolloApi(), false);
+            Check("popup: no desk audio tile where nothing acts on it", popup.TilesShown() == "Desk monitor, Touch mode", popup.TilesShown());
+            popup.Close();
+            popup = new FlyoutWindow(new ApolloApi(), true);
+            Check("popup: the desk audio tile where something does", popup.TilesShown() == "Desk monitor, Desk audio, Touch mode", popup.TilesShown());
+            popup.Close();
+
             // ---- what the check says --------------------------------------------------------
             var good = SetupScenes.Good();
             Check("a PC with a hardware encoder may go on", good.Stop == null);

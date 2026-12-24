@@ -221,7 +221,7 @@ public sealed class ApolloApi : IDisposable
     /// the marker its entry carries in Apollo's app list. Names and numbers only: the key the
     /// list was fetched with is not part of it.
     /// </summary>
-    public Task<bool> SetLibraryAsync(IEnumerable<OwnedGame> notInstalled, IEnumerable<SteamGame> installed, IEnumerable<long> favorites, SteamFacts steam, IReadOnlyDictionary<int, VrKind> vr, VrFacts vrFacts) => PostOkAsync("api/library", new
+    public Task<bool> SetLibraryAsync(IEnumerable<OwnedGame> notInstalled, IEnumerable<SteamGame> installed, IEnumerable<long> favorites, SteamFacts steam, IReadOnlyDictionary<int, VrKind> vr, VrFacts vrFacts, bool deskSound) => PostOkAsync("api/library", new
     {
         games = notInstalled.Select(g => new { appid = g.AppId, name = g.Name, minutes = g.MinutesPlayed, last = g.LastPlayed }).ToArray(),
         played = installed.Where(g => g.LastPlayed > 0).Select(g => new { source = g.Source, last = g.LastPlayed }).ToArray(),
@@ -230,7 +230,7 @@ public sealed class ApolloApi : IDisposable
         // VR games, installed or not, by Steam's number: the ones that only run in a headset, and
         // the ones that also play on a screen. A device that does not know the field ignores it.
         vr = VrFor(vr),
-        setup = SetupFor(steam, vrFacts),
+        setup = SetupFor(steam, vrFacts, deskSound),
     });
 
     /// <summary>
@@ -238,10 +238,15 @@ public sealed class ApolloApi : IDisposable
     /// here (no Steam, nobody signed in, no library key) where it would otherwise show nothing.
     /// Yes-or-no facts and counts: no account, no key. The host hands it on as it is.
     /// </summary>
-    public static object SetupFor(SteamFacts steam, VrFacts vr) => new
+    /// <param name="deskSound">
+    /// Whether anything on this PC acts on the desk sound setting (see <see cref="PcCheck.HandoffPresent"/>).
+    /// Where nothing does, a device leaves its desk speakers control out: it would change nothing.
+    /// </param>
+    public static object SetupFor(SteamFacts steam, VrFacts vr, bool deskSound) => new
     {
         steam = new { installed = steam.Installed, signed_in = steam.SignedIn, key = steam.HasKey, games = steam.Games, owned = steam.Owned },
         vr = new { steamvr = vr.SteamVr, card = vr.Card, driver = vr.Driver, ready = vr.Ready, games = vr.Games },
+        desk = new { sound = deskSound },
     };
 
     /// <summary>The VR games as two lists of Steam numbers, each in order.</summary>
