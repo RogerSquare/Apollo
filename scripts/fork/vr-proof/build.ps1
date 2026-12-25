@@ -31,9 +31,10 @@ param(
     # ships off; and CloudXR presents bare hands a second time, as controllers, so as shipped the two
     # keep swapping. On: hand tracking on, and a tracked hand always stays in control (driver-pythia.patch).
     [bool]$HandTracking = $true,
-    # Nobody here has controllers for the headset: a hand keeps its place as the game's controller also
-    # while tracking has lost it for a moment, where it would otherwise be swapped for the controller
-    # CloudXR makes of the same hand, and back (driver-pythia.patch). Off for someone who uses both.
+    # A hand keeps its place as the game's controller also while tracking has lost it for a moment, where
+    # it would otherwise be swapped for the controller CloudXR makes of the same hand, and back
+    # (driver-pythia.patch). This is what the driver does when Pythia Host says nothing; a Pythia Host that
+    # knows about the headset's controllers says hands or controllers itself, as often as it changes.
     [bool]$HandsOnly = $true,
     # The rate the driver tells SteamVR and holds (driver-pythia.patch). 0: guess, as shipped.
     [int]$RefreshRate = 90,
@@ -190,9 +191,12 @@ if (-not $AcceptNvidiaLicense) {
 
 # ---- the SteamVR driver's source, with NVIDIA's SDK as a submodule ---------------------------
 $driverSrc = Get-Source "OpenVR-CloudXR" $pins.Driver.Url $pins.Driver.Commit -Submodules
-# Our one change to the driver's code, kept as a patch beside this script and put on a clean file.
+# Our changes to the driver's code, kept as one patch beside this script and put on clean files. The file
+# the patch adds has to be gone first: a patch does not make a file that is already there.
 $patch = Join-Path $PSScriptRoot "driver-pythia.patch"
-Invoke-Checked "resetting the patched files" { git -C $driverSrc checkout --quiet -- driver_cloudxr/HmdDriver.cpp driver_cloudxr/HandDriver.cpp }
+Invoke-Checked "resetting the patched files" { git -C $driverSrc checkout --quiet -- driver_cloudxr/HmdDriver.cpp driver_cloudxr/HandDriver.cpp driver_cloudxr/ControllerDriver.cpp }
+$addedFile = Join-Path $driverSrc "driver_cloudxr\PythiaHost.h"
+if (Test-Path $addedFile) { Remove-Item $addedFile -Force }
 Invoke-Checked "applying driver-pythia.patch" { git -C $driverSrc apply $patch }
 $notes.Add("driver source carries driver-pythia.patch")
 # The endpoint's runtime and the one the driver loads should be the same version: take the one

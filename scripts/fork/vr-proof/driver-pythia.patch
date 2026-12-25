@@ -1,8 +1,192 @@
+diff --git a/driver_cloudxr/ControllerDriver.cpp b/driver_cloudxr/ControllerDriver.cpp
+index a30f479..90234e6 100644
+--- a/driver_cloudxr/ControllerDriver.cpp
++++ b/driver_cloudxr/ControllerDriver.cpp
+@@ -21,9 +21,11 @@
+ // SOFTWARE.
+ 
+ #include "pch.h"
++#include <ctime>
+ 
+ #include "ControllerDriver.h"
+ #include "HmdDriver.h"
++#include "PythiaHost.h"
+ #include "Tracing.h"
+ #include "Utilities.h"
+ 
+@@ -179,10 +181,19 @@ namespace {
+                 vr::VRProperties()->TrackedDeviceToPropertyContainer(m_deviceIndex);
+ 
+             // Fill out all the properties based on the selected controller personality.
++            // Pythia: Pythia Host's choice comes first ("controller_like", PythiaHost.h). SteamVR's own
++            // settings are put back after every session, so a choice kept there would not last.
++            const int32_t chosenPersonality = pythia::Now().controllerLike;
+             const MotionControllerPersonality personalityIndex = (MotionControllerPersonality)std::clamp(
+-                vr::VRSettings()->GetInt32("driver_cloudxr", "motion_controllers_personality"),
++                chosenPersonality >= 0
++                    ? chosenPersonality
++                    : vr::VRSettings()->GetInt32("driver_cloudxr", "motion_controllers_personality"),
+                 0,
+                 (int32_t)MotionControllerPersonalityCount - 1);
++            DriverLog("Pythia: %s controller presented to games as %s%s",
++                      isLeft ? "left" : "right",
++                      k_MotionControllerPersonality[personalityIndex].prettyName,
++                      chosenPersonality >= 0 ? " (Pythia Host's choice)" : "");
+             const auto& personality = k_MotionControllerPersonality[personalityIndex];
+ 
+             vr::VRProperties()->SetInt32Property(container, vr::Prop_ControllerRoleHint_Int32, m_role);
+@@ -594,6 +605,20 @@ namespace {
+                                                   : "",
+                                               "InteractionProfile"));
+ 
++                // Pythia: what CloudXR presents on this side, in SteamVR's log whenever it changes. A bare hand
++                // arrives here as a controller too; this is the one place that shows what a real one looks like.
++                if ((state.interactionProfile != m_saidProfile || !m_hasSaidProfile) &&
++                    time - m_saidProfileAt > 1'000'000'000) {
++                    m_saidProfile = state.interactionProfile;
++                    m_saidProfileAt = time;
++                    m_hasSaidProfile = true;
++                    DriverLog("Pythia: %s controller: CloudXR presents %s",
++                              m_role == vr::TrackedControllerRole_LeftHand ? "left" : "right",
++                              m_saidProfile != XR_NULL_PATH
++                                  ? xr::PathToString(m_instance.Get(), m_saidProfile).c_str()
++                                  : "nothing");
++                }
++
+                 pose.deviceIsConnected = state.interactionProfile != XR_NULL_PATH;
+                 pose.result = vr::TrackingResult_Running_OutOfRange;
+ 
+@@ -654,6 +679,15 @@ namespace {
+                 // When the controller yields to the hand, report it as disconnected, so that SteamVR gives the hand
+                 // role to the hand tracking device.
+                 m_isTracked = pose.deviceIsConnected && pose.result == vr::TrackingResult_Running_OK;
++                // Pythia: while it is the game's controller, say when it is found and lost (not more than
++                // once a second: at the edge of the cameras' sight it comes and goes).
++                if (!m_isYieldingToHand && m_isTracked != m_saidTracked && time - m_saidTrackedAt > 1'000'000'000) {
++                    m_saidTracked = m_isTracked;
++                    m_saidTrackedAt = time;
++                    DriverLog("Pythia: %s controller %s",
++                              m_role == vr::TrackedControllerRole_LeftHand ? "left" : "right",
++                              m_isTracked ? "is tracked" : "is not tracked");
++                }
+                 pose.deviceIsConnected = pose.deviceIsConnected && !m_isYieldingToHand;
+                 vr::VRServerDriverHost()->TrackedDevicePoseUpdated(m_deviceIndex, pose, sizeof(pose));
+             } else {
+@@ -676,6 +710,39 @@ namespace {
+             if (m_ready) {
+                 bool thumbstickClickState = false;
+ 
++                // Pythia: while Pythia's panel is open in the headset, nothing from the controllers reaches
++                // the game ("pause_until", PythiaHost.h): the headset lets a controller's trigger work its
++                // own panels, and that press is not the game's. When the pause ends, a trigger or grip that
++                // is still held is not the game's either: wait until both have been let go once (and not for
++                // ever).
++                {
++                    const bool paused = pythia::Now().pauseUntil > static_cast<long long>(std::time(nullptr));
++                    if (paused) {
++                        if (!m_waitsForRelease && !m_isYieldingToHand) {
++                            DriverLog("Pythia: %s controller's inputs held back", isLeft ? "left" : "right");
++                        }
++                        m_waitsForRelease = true;
++                        m_pauseEnded = 0;
++                    } else if (m_waitsForRelease) {
++                        if (m_pauseEnded == 0) {
++                            m_pauseEnded = time;
++                        }
++                        const bool longEnough = time - m_pauseEnded > 1500000000ll;
++                        if (!m_isSqueezing || longEnough) {
++                            if (!m_isYieldingToHand) {
++                                DriverLog("Pythia: %s controller's inputs given back %lld ms after the pause ended%s",
++                                          isLeft ? "left" : "right",
++                                          (long long)((time - m_pauseEnded) / 1000000),
++                                          m_isSqueezing ? " (still holding something)" : "");
++                            }
++                            m_waitsForRelease = false;
++                        }
++                    }
++                }
++                const bool heldBack = m_isYieldingToHand || m_waitsForRelease;
++                bool squeezing = false;
++                bool answering = false;
++
+                 // Release all inputs while the hand has priority.
+                 const auto updateButton = [&](Component index) {
+                     XrActionStateGetInfo info = {XR_TYPE_ACTION_STATE_GET_INFO};
+@@ -686,7 +753,8 @@ namespace {
+                                             "ControllerDriver_UpdateInputs_UpdateBooleanComponent",
+                                             TLArg(!!state.isActive, "IsActive"),
+                                             TLArg(!!state.currentState, "State"));
+-                    const bool value = state.currentState && !m_isYieldingToHand;
++                    answering = answering || state.isActive;
++                    const bool value = state.currentState && !heldBack;
+                     vr::VRDriverInput()->UpdateBooleanComponent(m_components[index], value, 0.0);
+                     if (index == ComponentThumbstickClick) {
+                         thumbstickClickState = value;
+@@ -701,8 +769,11 @@ namespace {
+                                             "ControllerDriver_UpdateInputs_UpdateScalarComponent",
+                                             TLArg(!!state.isActive, "IsActive"),
+                                             TLArg(state.currentState, "State"));
++                    if ((index == ComponentTrigger || index == ComponentGrip) && state.currentState > 0.3f) {
++                        squeezing = true;
++                    }
+                     vr::VRDriverInput()->UpdateScalarComponent(
+-                        m_components[index], m_isYieldingToHand ? 0.f : state.currentState, 0.0);
++                        m_components[index], heldBack ? 0.f : state.currentState, 0.0);
+                 };
+ 
+                 updateAnalog(ComponentTrigger);
+@@ -742,13 +813,25 @@ namespace {
+ 
+                     vr::VRDriverInput()->UpdateBooleanComponent(m_components[ComponentMenu],
+                                                                 m_useSystemButton && emulatedMenuClickState &&
+-                                                                    !m_isYieldingToHand,
++                                                                    !heldBack,
+                                                                 0.0);
+                 }
+                 updateButton(ComponentButton1);
+                 updateButton(ComponentButton1Touch);
+                 updateButton(ComponentButton2);
+                 updateButton(ComponentButton2Touch);
++
++                // Pythia: for the pause above, and once in the log whether CloudXR is sending this side's
++                // buttons at all (a pose can arrive without them).
++                m_isSqueezing = squeezing;
++                if ((answering != m_saidAnswering || !m_hasSaidAnswering) && time - m_saidAnsweringAt > 5'000'000'000) {
++                    m_saidAnswering = answering;
++                    m_saidAnsweringAt = time;
++                    m_hasSaidAnswering = true;
++                    DriverLog("Pythia: %s controller's buttons are %s",
++                              isLeft ? "left" : "right",
++                              answering ? "arriving from CloudXR" : "not arriving from CloudXR");
++                }
+             }
+ 
+             TraceLoggingWriteStop(local, "ControllerDriver_UpdateInputsState");
+@@ -790,6 +873,19 @@ namespace {
+         bool m_useSystemButton = true;
+         bool m_isTracked = false;
+         bool m_isYieldingToHand = false;
++
++        // Pythia: what was last said in the log about this side, and the pause (see where they are used).
++        XrPath m_saidProfile = XR_NULL_PATH;
++        XrTime m_saidProfileAt = 0;
++        bool m_hasSaidProfile = false;
++        bool m_saidTracked = false;
++        XrTime m_saidTrackedAt = 0;
++        bool m_saidAnswering = false;
++        XrTime m_saidAnsweringAt = 0;
++        bool m_hasSaidAnswering = false;
++        bool m_waitsForRelease = false;
++        XrTime m_pauseEnded = 0;
++        bool m_isSqueezing = false;
+     };
+ } // namespace
+ 
 diff --git a/driver_cloudxr/HandDriver.cpp b/driver_cloudxr/HandDriver.cpp
-index 7d16c66..c1d93ff 100644
+index 7d16c66..f374396 100644
 --- a/driver_cloudxr/HandDriver.cpp
 +++ b/driver_cloudxr/HandDriver.cpp
-@@ -21,6 +21,13 @@
+@@ -21,8 +21,16 @@
  // SOFTWARE.
  
  #include "pch.h"
@@ -15,8 +199,11 @@ index 7d16c66..c1d93ff 100644
 +#include <vector>
  
  #include "HandDriver.h"
++#include "PythiaHost.h"
  #include "Tracing.h"
-@@ -72,6 +79,15 @@ namespace {
+ #include "Utilities.h"
+ 
+@@ -72,6 +80,15 @@ namespace {
          ComponentIndexPinch,
          ComponentGrip,
          ComponentMenu,
@@ -32,7 +219,7 @@ index 7d16c66..c1d93ff 100644
  
          ComponentCount,
      };
-@@ -122,8 +138,18 @@ namespace {
+@@ -122,8 +139,18 @@ namespace {
              vr::VRProperties()->SetStringProperty(container, vr::Prop_TrackingSystemName_String, "vrlink");
  
              vr::VRProperties()->SetStringProperty(container, vr::Prop_ManufacturerName_String, "Hand Tracking");
@@ -53,7 +240,7 @@ index 7d16c66..c1d93ff 100644
              vr::VRProperties()->SetStringProperty(container,
                                                    vr::Prop_ModelNumber_String,
                                                    isLeft ? "VRLink Hand Tracker (Left Hand)"
-@@ -131,7 +157,9 @@ namespace {
+@@ -131,7 +158,9 @@ namespace {
              vr::VRProperties()->SetStringProperty(container, vr::Prop_SerialNumber_String, GetSerialNumber());
              vr::VRProperties()->SetStringProperty(container,
                                                    vr::Prop_InputProfilePath_String,
@@ -64,7 +251,7 @@ index 7d16c66..c1d93ff 100644
              vr::VRProperties()->SetBoolProperty(container, vr::Prop_DeviceHasNoIMU_Bool, true);
  
              vr::VRProperties()->SetStringProperty(
-@@ -169,6 +197,39 @@ namespace {
+@@ -169,6 +198,39 @@ namespace {
                  vr::VRDriverInput()->CreateBooleanComponent(
                      container, "/input/system/click", &m_components[ComponentMenu]);
              }
@@ -104,7 +291,7 @@ index 7d16c66..c1d93ff 100644
  
              // Initialize the OpenXR hand joints tracker.
              {
-@@ -191,6 +252,16 @@ namespace {
+@@ -191,6 +253,16 @@ namespace {
                      createInfo.hand = XR_HAND_RIGHT_EXT;
                      CHECK_XRCMD(xrCreateHandTrackerEXT(
                          m_session.Get(), &createInfo, m_otherHandTracker.Put(xrDestroyHandTrackerEXT)));
@@ -121,7 +308,7 @@ index 7d16c66..c1d93ff 100644
                  }
              }
  
-@@ -420,6 +491,7 @@ namespace {
+@@ -420,6 +492,7 @@ namespace {
                          pose.vecAngularVelocity[2] = velocity.angularVelocity.z;
                      }
  
@@ -129,7 +316,7 @@ index 7d16c66..c1d93ff 100644
                      DirectX::XMVECTOR position, orientation, scale;
                      DirectX::XMMatrixDecompose(&scale, &orientation, &position, m_poseOffset);
                      pose.vecDriverFromHeadTranslation[0] = DirectX::XMVectorGetX(position);
-@@ -440,10 +512,46 @@ namespace {
+@@ -440,10 +513,47 @@ namespace {
                          pose.result = vr::TrackingResult_Running_OK;
                      }
                  }
@@ -138,9 +325,10 @@ index 7d16c66..c1d93ff 100644
 +                // (out of the cameras' sight, behind the other hand) stays plugged in as far as SteamVR is told.
 +                // Reported as unplugged, it came and went as a device, and with it the game's hand and gun. It
 +                // keeps its last place, standing still, for a moment, and is then "out of range" until seen again.
++                // The same while Pythia Host says the game gets the hands, whatever the setting.
 +                const bool handSeen = pose.poseIsValid;
 +                static const bool k_handsOnly = vr::VRSettings()->GetBool("driver_cloudxr", "hands_only");
-+                if (k_handsOnly && !m_isYieldingToController) {
++                if (pythia::HandsOnly(k_handsOnly) && !m_isYieldingToController) {
 +                    if (handSeen) {
 +                        if (m_lostSince && time - m_lostSince > 300'000'000) {
 +                            DriverLog("Pythia: %s hand seen again after %lld ms",
@@ -177,7 +365,7 @@ index 7d16c66..c1d93ff 100644
                      using namespace DirectX;
  
                      vr::VRBoneTransform_t transforms[BoneCount]{};
-@@ -561,6 +669,129 @@ namespace {
+@@ -561,6 +671,129 @@ namespace {
                          StorePose(transforms[i], openvrPose);
                      }
  
@@ -307,7 +495,7 @@ index 7d16c66..c1d93ff 100644
                      vr::VRDriverInput()->UpdateSkeletonComponent(m_components[ComponentSkeleton],
                                                                   vr::VRSkeletalMotionRange_WithController,
                                                                   transforms,
-@@ -582,11 +813,18 @@ namespace {
+@@ -582,11 +815,18 @@ namespace {
                      }
  
                      XrHandJointLocationEXT otherJoints[XR_HAND_JOINT_COUNT_EXT] = {};
@@ -328,7 +516,7 @@ index 7d16c66..c1d93ff 100644
                      }
                      ProcessHandGestures(time, joints, otherJoints, runtimePinch);
                  }
-@@ -605,10 +843,50 @@ namespace {
+@@ -605,10 +845,50 @@ namespace {
                                     TLArg(isLeft ? "Left" : "Right", "Role"),
                                     TLArg(time, "Time"));
  
@@ -380,7 +568,7 @@ index 7d16c66..c1d93ff 100644
                  if (isLeft) {
                      vr::VRDriverInput()->UpdateBooleanComponent(m_components[ComponentMenu], false, 0.0);
                  }
-@@ -638,7 +916,23 @@ namespace {
+@@ -638,7 +918,23 @@ namespace {
                      // Fallback to gesture detection based on hand joints poses.
                      vr::VRDriverInput()->UpdateScalarComponent(m_components[ComponentIndexPinch], m_indexPinch, 0.0);
                  }
@@ -405,7 +593,7 @@ index 7d16c66..c1d93ff 100644
                  if (isLeft) {
                      vr::VRDriverInput()->UpdateBooleanComponent(m_components[ComponentMenu], m_indexPalmTouch, 0.0);
                  }
-@@ -706,6 +1000,203 @@ namespace {
+@@ -706,6 +1002,203 @@ namespace {
                  m_indexPinch = std::max(pinch, m_indexPinch - maxDrop);
              }
  
@@ -609,7 +797,7 @@ index 7d16c66..c1d93ff 100644
              if (isLeft && m_useMenuGesture) {
                  // Tap the palm of one hand with the index of the other hand.
                  static constexpr float k_PressThreshold = 0.75f;           // About 1.25cm.
-@@ -759,6 +1250,14 @@ namespace {
+@@ -759,6 +1252,14 @@ namespace {
  
          void ResetHandGestures() {
              m_indexPinch = 0.f;
@@ -624,7 +812,7 @@ index 7d16c66..c1d93ff 100644
              m_indexPalmTouch = false;
              m_isPalmTapLatched = false;
              m_palmTouchStartTime = 0;
-@@ -797,7 +1296,321 @@ namespace {
+@@ -797,7 +1298,321 @@ namespace {
          bool m_isActive = false;
          bool m_isYieldingToController = false;
  
@@ -947,10 +1135,18 @@ index 7d16c66..c1d93ff 100644
  } // namespace
  
 diff --git a/driver_cloudxr/HmdDriver.cpp b/driver_cloudxr/HmdDriver.cpp
-index 1748129..2325d4e 100644
+index 1748129..b45f069 100644
 --- a/driver_cloudxr/HmdDriver.cpp
 +++ b/driver_cloudxr/HmdDriver.cpp
-@@ -1353,8 +1353,18 @@ namespace {
+@@ -25,6 +25,7 @@
+ #include "ControllerDriver.h"
+ #include "HandDriver.h"
+ #include "HmdDriver.h"
++#include "PythiaHost.h"
+ #include "SharedMemory.h"
+ #include "Tracing.h"
+ #include "Utilities.h"
+@@ -1353,8 +1354,18 @@ namespace {
  
              vr::VRDriverInput()->UpdateBooleanComponent(m_components[ComponentPresence], m_frameState.shouldRender, 0);
  
@@ -970,7 +1166,7 @@ index 1748129..2325d4e 100644
                  float refreshRate = 1e9f / m_frameState.predictedDisplayPeriod;
                  TraceLoggingWriteTagged(
                      local, "HmdDriver_UpdateHeadProperties", TLArg(refreshRate, "PredictedRefreshRate"));
-@@ -1563,9 +1573,21 @@ namespace {
+@@ -1563,9 +1574,37 @@ namespace {
              // With XR_EXT_hand_tracking_data_source, the hand is only active when the hand is actually tracked (not
              // holding a controller), so it has priority. Otherwise, the runtime may derive the hand from the controller
              // being held, so the controller has priority.
@@ -987,11 +1183,181 @@ index 1748129..2325d4e 100644
 +            // seen fifteen times in ninety seconds of Pistol Whip, each time with the game's hands and guns gone
 +            // and its buttons firing as SteamVR swapped one device for the other.
 +            static const bool k_handsOnly = vr::VRSettings()->GetBool("driver_cloudxr", "hands_only");
++            // Pythia: and for someone who has both, Pythia Host says which the game gets, as often as it
++            // changes ("input_now", PythiaHost.h): the headset knows whether its motion controllers are
++            // switched on, and the wearer can choose. Controllers: the hand never has the role. Hands, or
++            // nothing said and "hands_only" set: the hand always has it.
++            const pythia::Input says = pythia::Now().input;
++            if (says != m_inputSaid) {
++                m_inputSaid = says;
++                DriverLog("Pythia: Pythia Host says the game gets %s",
++                          says == pythia::Input::Controllers ? "the motion controllers"
++                          : says == pythia::Input::Hands     ? "the hands"
++                                                             : "what this driver's own settings say");
++            }
++            const bool handsOnly = says == pythia::Input::NotSaid ? k_handsOnly : says == pythia::Input::Hands;
 +            const bool wantsHand =
-+                k_handsOnly ? true
-+                            : (k_preferHands || m_extensions.IsEnabled(XR_EXT_HAND_TRACKING_DATA_SOURCE_EXTENSION_NAME))
-+                                  ? isHandActive
-+                                  : isHandActive && !isControllerTracked;
++                says == pythia::Input::Controllers
++                    ? false
++                    : handsOnly ? true
++                                : (k_preferHands ||
++                                   m_extensions.IsEnabled(XR_EXT_HAND_TRACKING_DATA_SOURCE_EXTENSION_NAME))
++                                      ? isHandActive
++                                      : isHandActive && !isControllerTracked;
              if (wantsHand == m_isHandInControl[side]) {
                  m_handRoleChangeTime[side] = 0;
                  return;
+@@ -2134,6 +2173,8 @@ namespace {
+         std::unique_ptr<IControllerDriver> m_controllerDriver[2];
+         std::unique_ptr<IHandDriver> m_handDriver[2];
+         bool m_isHandInControl[2] = {};
++        // Pythia: what Pythia Host last said the game gets, for saying it in the log once.
++        pythia::Input m_inputSaid = pythia::Input::NotSaid;
+         XrTime m_handRoleChangeTime[2] = {};
+ 
+         XrFrameState m_frameState = {XR_TYPE_FRAME_STATE};
+diff --git a/driver_cloudxr/PythiaHost.h b/driver_cloudxr/PythiaHost.h
+new file mode 100644
+index 0000000..d438d25
+--- /dev/null
++++ b/driver_cloudxr/PythiaHost.h
+@@ -0,0 +1,139 @@
++// Pythia: what Pythia Host tells this driver, for the parts of it that are not a hand.
++//
++// Pythia Host keeps a small text file of name=value lines for the driver while a game runs. Its place is
++// the setting "hand_settings_file" (HandDriver.cpp reads a hand's own lines from the same file). Read here:
++//
++//   input_now=hands|controllers   What the wearer is playing with. The headset knows whether its motion
++//                                 controllers are switched on; the driver cannot see it, because CloudXR
++//                                 makes a controller of a bare hand as well.
++//                                   hands        a hand keeps its place as the game's controller whatever
++//                                                tracking does, and motion controllers are left out.
++//                                   controllers  the other way round: the hands are left out.
++//                                 Without the line the driver goes by its own settings, as it did before
++//                                 ("hands_only", "prefer_hands").
++//   controller_like=sense|touch   What games are told the motion controllers are: PlayStation VR2 Sense, or
++//                                 Oculus Touch. Read when SteamVR starts; without the line, the setting
++//                                 "motion_controllers_personality".
++//   pause_until=<seconds since 1970>   Nothing from hands or controllers reaches the game until then.
++//
++// Only the standard library and Windows are needed, so that the reading can be tried without SteamVR
++// (define PYTHIA_HOST_ALONE before including).
++#pragma once
++
++#include <windows.h>
++
++#include <cstdint>
++#include <cstdlib>
++#include <fstream>
++#include <istream>
++#include <mutex>
++#include <string>
++
++namespace pythia {
++
++    enum class Input { NotSaid, Hands, Controllers };
++
++    struct HostSays {
++        Input input = Input::NotSaid;
++        // 0 PlayStation VR2 Sense, 1 Oculus Touch: the driver's own numbers for them. -1 not said.
++        int controllerLike = -1;
++        long long pauseUntil = 0;
++    };
++
++    // The file's lines. What is not understood is skipped, and counts as not said.
++    inline HostSays Parse(std::istream& text) {
++        HostSays says;
++        std::string line;
++        while (std::getline(text, line)) {
++            const auto equals = line.find('=');
++            if (equals == std::string::npos) {
++                continue;
++            }
++            const auto trimmed = [](const std::string& words) {
++                const char* blank = " \t\r\n";
++                const auto first = words.find_first_not_of(blank);
++                const auto last = words.find_last_not_of(blank);
++                return first == std::string::npos ? std::string() : words.substr(first, last - first + 1);
++            };
++            const std::string name = trimmed(line.substr(0, equals));
++            const std::string value = trimmed(line.substr(equals + 1));
++            if (name == "input_now") {
++                says.input = value == "hands"         ? Input::Hands
++                             : value == "controllers" ? Input::Controllers
++                                                      : Input::NotSaid;
++            } else if (name == "controller_like") {
++                says.controllerLike = value == "sense" ? 0 : value == "touch" ? 1 : -1;
++            } else if (name == "pause_until") {
++                says.pauseUntil = std::strtoll(value.c_str(), nullptr, 10);
++            }
++        }
++        return says;
++    }
++
++    // The file as it is now. Asked for many times a frame: it is looked at ten times a second at most, and
++    // read again only when it has been written since. While it is being rewritten, or once it is gone
++    // again for a moment, what was read last stays; a file that was never there says nothing.
++    class HostFile {
++      public:
++        HostSays Read(const std::string& place) {
++            std::lock_guard<std::mutex> guard(m_lock);
++            if (place.empty()) {
++                return {};
++            }
++            const ULONGLONG now = GetTickCount64();
++            if (m_looked && now - m_lookedAt < 100) {
++                return m_says;
++            }
++            m_looked = true;
++            m_lookedAt = now;
++
++            WIN32_FILE_ATTRIBUTE_DATA about = {};
++            if (!GetFileAttributesExA(place.c_str(), GetFileExInfoStandard, &about)) {
++                return m_says;
++            }
++            const uint64_t written =
++                ((uint64_t)about.ftLastWriteTime.dwHighDateTime << 32) | about.ftLastWriteTime.dwLowDateTime;
++            if (written == m_written) {
++                return m_says;
++            }
++            std::ifstream file(place);
++            if (!file) {
++                return m_says;
++            }
++            m_says = Parse(file);
++            m_written = written;
++            return m_says;
++        }
++
++      private:
++        std::mutex m_lock;
++        HostSays m_says;
++        uint64_t m_written = 0;
++        ULONGLONG m_lookedAt = 0;
++        bool m_looked = false;
++    };
++
++#ifndef PYTHIA_HOST_ALONE
++    // For the driver: the file the setting names, through one reader for all of it.
++    inline HostSays Now() {
++        static HostFile file;
++        static std::once_flag asked;
++        static std::string place;
++        std::call_once(asked, [] {
++            char words[1024] = {};
++            vr::EVRSettingsError error = vr::VRSettingsError_None;
++            vr::VRSettings()->GetString("driver_cloudxr", "hand_settings_file", words, sizeof(words), &error);
++            place = error == vr::VRSettingsError_None ? words : "";
++        });
++        return file.Read(place);
++    }
++
++    // Whether the game gets the hands, when the driver's own setting for someone without controllers
++    // ("hands_only") is `asBuilt`: what Pythia Host says, and that setting when it says nothing.
++    inline bool HandsOnly(bool asBuilt) {
++        const Input says = Now().input;
++        return says == Input::NotSaid ? asBuilt : says == Input::Hands;
++    }
++#endif
++
++} // namespace pythia
