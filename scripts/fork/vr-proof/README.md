@@ -125,7 +125,16 @@ the game gets, whenever that changes; on each side what CloudXR presents (`.../o
 or nothing), whether the controller is tracked while it is the game's, and whether its buttons
 arrive; what the controllers were presented to games as.
 
-`checks\host_file_check.cpp` tries the file's reading without SteamVR (how to build it is at its top).
+A game reads how fast a controller moves from SteamVR, for a flick of the wrist (the gravity gloves of
+Half-Life: Alyx) or a throw. Upstream passes CloudXR's velocity on when CloudXR says it has one, and
+otherwise leaves it at nothing. The patch works the speed out from the poses themselves for that
+case, and for a velocity that is called valid and stays at nothing while the pose moves, for
+controllers and for a bare hand's wrist alike. The log says which is in use on each side
+(`controller's speed is taken from CloudXR` / `worked out here`), and the fastest a controller went
+and turned in any five seconds it went over 1.5 m/s.
+
+`checks\host_file_check.cpp` tries the file's reading and the working-out of speed without SteamVR
+(how to build it is at its top).
 
 Not yet seen with real controllers (2026-12-24): whether a Vision Pro sends them through Apple's
 streaming session to CloudXR, where a game then draws them, and vibration. Upstream notes that

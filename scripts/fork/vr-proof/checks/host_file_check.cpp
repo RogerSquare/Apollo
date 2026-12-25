@@ -1,6 +1,6 @@
-// Tries the driver's reading of Pythia Host's file (PythiaHost.h, which driver-pythia.patch adds to the
-// driver) without SteamVR: the text below is what the host writes (tests/unit/test_vr_session.cpp holds
-// the same lines from the host's side).
+// Tries what driver-pythia.patch adds to the driver in PythiaHost.h, without SteamVR: its reading of
+// Pythia Host's file (the text below is what the host writes; tests/unit/test_vr_session.cpp holds the
+// same lines from the host's side), and the speed it works out for a controller from its poses.
 //
 // From a Visual Studio x64 prompt, with the patched driver source at D:\Pythia-VR\src\OpenVR-CloudXR:
 //   cl /nologo /std:c++17 /EHsc /I D:\Pythia-VR\src\OpenVR-CloudXR\driver_cloudxr host_file_check.cpp
@@ -10,6 +10,8 @@
 #define PYTHIA_HOST_ALONE
 #include "PythiaHost.h"
 
+#include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <sstream>
 
@@ -80,6 +82,94 @@ int main() {
         DeleteFileA(place.c_str());
         Sleep(150);
         expect(file.Read(place).input == Input::Controllers, "gone for a moment (being rewritten): what was read last stays");
+    }
+
+    // ---- the speed of a tracked thing, from its poses ------------------------------------------
+    {
+        using pythia::Motion;
+        const long long frame = 11'111'111; // 90 poses a second, in nanoseconds
+        const auto about = [](double value, double wanted, double within) { return std::fabs(value - wanted) <= within; };
+
+        // Straight along x at 2 m/s.
+        Motion motion;
+        long long time = 1'000'000'000;
+        for (int i = 0; i < 30; i++, time += frame) {
+            motion.Update(time, {2.0 * i * frame / 1e9, 1.2, -0.3}, {0, 0, 0, 1});
+        }
+        expect(motion.valid, "two poses are enough to say a speed");
+        expect(about(motion.linear.x, 2.0, 0.02) && about(motion.linear.y, 0, 0.01) && about(motion.linear.z, 0, 0.01),
+               "a steady 2 m/s along x is read as that");
+        expect(motion.angular.Length() < 0.01, "moving straight is not turning");
+
+        // Turning about y at 3 radians a second, on the spot.
+        motion.Reset();
+        for (int i = 0; i < 30; i++, time += frame) {
+            const double angle = 3.0 * i * frame / 1e9;
+            motion.Update(time, {0, 1, 0}, {0, std::sin(angle / 2), 0, std::cos(angle / 2)});
+        }
+        expect(about(motion.angular.y, 3.0, 0.03) && about(motion.angular.x, 0, 0.01) && about(motion.angular.z, 0, 0.01),
+               "a steady turn of 3 rad/s about y is read as that");
+        expect(motion.linear.Length() < 0.01, "turning on the spot is not moving");
+
+        // The same turn the long way written down: a quaternion and its negative are one turn.
+        motion.Reset();
+        for (int i = 0; i < 30; i++, time += frame) {
+            const double angle = 3.0 * i * frame / 1e9;
+            const double sign = i % 2 ? -1 : 1;
+            motion.Update(time, {0, 1, 0}, {0, sign * std::sin(angle / 2), 0, sign * std::cos(angle / 2)});
+        }
+        expect(about(motion.angular.y, 3.0, 0.03), "a turn given with its sign flipped every other pose is the same turn");
+
+        // A flick: from rest to 4 m/s and back within a fifth of a second. The evening-out must not hide it.
+        motion.Reset();
+        double place = 0, fastest = 0;
+        for (int i = 0; i < 40; i++, time += frame) {
+            const double t = i * frame / 1e9;
+            const double speed = t < 0.2 ? 4.0 * std::sin(3.14159265 * t / 0.2) : 0;
+            place += speed * frame / 1e9;
+            motion.Update(time, {0, 1, place}, {0, 0, 0, 1});
+            fastest = std::max(fastest, motion.linear.Length());
+        }
+        expect(fastest > 3.2, "a flick that peaks at 4 m/s still reads over 3.2 m/s");
+        expect(motion.linear.Length() < 0.3, "and it has died down a quarter second after it ended");
+
+        // Held still, with the tracking's own shake of half a millimetre.
+        motion.Reset();
+        fastest = 0;
+        for (int i = 0; i < 90; i++, time += frame) {
+            motion.Update(time, {0.0005 * ((i * 7) % 3 - 1), 1 + 0.0005 * ((i * 5) % 3 - 1), 0}, {0, 0, 0, 1});
+            if (i > 5) fastest = std::max(fastest, motion.linear.Length());
+        }
+        expect(fastest < 0.15, "a hand held still does not read as moving");
+
+        // Lost from sight for half a second: the next pose starts afresh.
+        motion.Update(time + 500'000'000, {3, 3, 3}, {0, 0, 0, 1});
+        expect(!motion.valid && motion.linear.Length() == 0, "a jump after half a second out of sight is not a speed");
+        motion.Update(time + 500'000'000 + frame, {3, 3, 3}, {0, 0, 0, 1});
+        expect(motion.valid, "and the pose after that says one again");
+
+        // Which speed to use.
+        pythia::SpeedSource source;
+        Motion moving;
+        moving.Update(0, {0, 0, 0}, {0, 0, 0, 1});
+        moving.Update(frame, {0.02, 0, 0}, {0, 0, 0, 1}); // 1.8 m/s
+        bool own = false;
+        for (int i = 0; i < 20; i++) own = source.UseOwn(true, 1.8, moving);
+        expect(!own, "a runtime that gives a speed is believed");
+        for (int i = 0; i < 9; i++) own = source.UseOwn(false, 0, moving);
+        expect(!own, "nine poses without one are not yet a reason");
+        for (int i = 0; i < 3; i++) own = source.UseOwn(false, 0, moving);
+        expect(own, "a tenth of a second without one is");
+        own = source.UseOwn(true, 1.8, moving);
+        expect(!own, "and it is believed again the moment it gives one");
+        for (int i = 0; i < 12; i++) own = source.UseOwn(true, 0, moving);
+        expect(own, "'valid' with nothing in it while the pose moves counts as none");
+        Motion still;
+        still.Update(0, {0, 0, 0}, {0, 0, 0, 1});
+        still.Update(frame, {0, 0, 0}, {0, 0, 0, 1});
+        pythia::SpeedSource resting;
+        for (int i = 0; i < 30; i++) own = resting.UseOwn(true, 0, still);
+        expect(!own, "nothing while the pose is still is just standing still");
     }
 
     if (failed) {
