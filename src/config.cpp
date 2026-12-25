@@ -602,6 +602,7 @@ namespace config {
     {},  // prep commands
     {},  // state commands
     {},  // server commands
+    {},  // places folder (fork): empty for the default
   };
 
   bool endline(char ch) {
@@ -1237,6 +1238,8 @@ namespace config {
     path_f(vars, "credentials_file", config::sunshine.credentials_file);
 
     string_f(vars, "external_ip", nvhttp.external_ip);
+    // fork: where the pictures offered as places are. Not path_f: that would make the folder.
+    string_f(vars, "places_dir", config::sunshine.places_dir);
     list_prep_cmd_f(vars, "global_prep_cmd", config::sunshine.prep_cmds);
     list_prep_cmd_f(vars, "global_state_cmd", config::sunshine.state_cmds);
     list_server_cmd_f(vars, "server_cmd", config::sunshine.server_cmds);

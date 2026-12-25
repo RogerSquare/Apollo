@@ -32,6 +32,7 @@
 #include "logging.h"
 #include "network.h"
 #include "nvhttp.h"
+#include "places.h"
 #include "platform/common.h"
 #include "process.h"
 #include "rtsp.h"
@@ -2017,6 +2018,68 @@ namespace nvhttp {
     tree.put("root.<xmlattr>.status_code", 200);
   }
 
+  // ---- Places (fork) -----------------------------------------------------------------------
+  // Pictures the PC's owner has put in one folder for the headset app to draw round its wearer.
+  // A device that may see the PC's games may list them and fetch them. See places.h.
+
+  /**
+   * @brief The places this PC offers (fork), as JSON.
+   *
+   * `{"folder":"C:\\Users\\Public\\Pictures\\Pythia Places","places":[{"id":"Crypt room.jpg",
+   * "name":"Crypt room","bytes":15546699,"modified":1766690000,"card":true}]}`. `folder` is where
+   * the PC's owner puts pictures; it is made if it is not there.
+   *
+   * @api_examples{/places| GET| null}
+   */
+  void places_list(resp_https_t response, req_https_t request) {
+    print_req<SunshineHTTPS>(request);
+
+    auto named_cert_p = get_verified_cert(request);
+    SimpleWeb::CaseInsensitiveMultimap headers;
+    headers.emplace("Content-Type", "application/json");
+    response->close_connection_after_response = true;
+    if (!(named_cert_p->perm & PERM::list)) {
+      response->write(SimpleWeb::StatusCode::client_error_forbidden, "{\"places\":[]}", headers);
+      return;
+    }
+    const auto dir = places::folder();
+    places::make_folder(dir);
+    // A name that is not good UTF-8 is written with its bad part replaced, not refused.
+    response->write(SimpleWeb::StatusCode::success_ok, places::list(dir).dump(-1, ' ', false, nlohmann::json::error_handler_t::replace), headers);
+  }
+
+  /**
+   * @brief One place's picture, or with `part=card` the small picture beside it (fork).
+   *
+   * `id` is the place's id from /places. Anything that is not in that list is "not found".
+   *
+   * @api_examples{/places/file?id=Crypt%20room.jpg&part=picture| GET| null}
+   */
+  void places_file(resp_https_t response, req_https_t request) {
+    print_req<SunshineHTTPS>(request);
+
+    auto named_cert_p = get_verified_cert(request);
+    response->close_connection_after_response = true;
+    if (!(named_cert_p->perm & PERM::list)) {
+      response->write(SimpleWeb::StatusCode::client_error_forbidden);
+      return;
+    }
+    auto args = request->parse_query_string();
+    const auto file = places::file(places::folder(), std::string {get_arg(args, "id", "")}, std::string {get_arg(args, "part", "picture")});
+    if (!file) {
+      response->write(SimpleWeb::StatusCode::client_error_not_found);
+      return;
+    }
+    std::ifstream in(*file, std::ios::binary);
+    if (!in) {
+      response->write(SimpleWeb::StatusCode::client_error_not_found);
+      return;
+    }
+    SimpleWeb::CaseInsensitiveMultimap headers;
+    headers.emplace("Content-Type", places::content_type(*file));
+    response->write(SimpleWeb::StatusCode::success_ok, in, headers);
+  }
+
   // Clients that have used /hostpolicy (fork). Kept in memory only: a client that manages its
   // own policy asks again before every launch.
   static std::mutex self_managed_mutex;
@@ -2428,6 +2491,8 @@ namespace nvhttp {
     https_server.resource["^/gamestate$"]["GET"] = gamestate;
     https_server.resource["^/library$"]["GET"] = library;
     https_server.resource["^/library/install$"]["GET"] = library_install;
+    https_server.resource["^/places$"]["GET"] = places_list;
+    https_server.resource["^/places/file$"]["GET"] = places_file;
     https_server.resource["^/vr$"]["GET"] = vr;
     https_server.resource["^/vr/start$"]["GET"] = vr_start;
     https_server.resource["^/vr/stop$"]["GET"] = vr_stop;
