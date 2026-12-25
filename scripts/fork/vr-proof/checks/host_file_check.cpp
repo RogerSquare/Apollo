@@ -295,6 +295,11 @@ int main() {
                "a trigger is pressed from three quarters of the way");
         expect(pythia::Pressed(0.65f, true) && !pythia::Pressed(0.59f, true), "and stays pressed until it is let go below six tenths");
 
+        // What the headset says it is.
+        expect(std::string(pythia::HeadsetName(1, "Own name")) == "Oculus Quest2", "with the controllers as Touch, the headset is the one they belong to");
+        expect(std::string(pythia::HeadsetName(0, "Own name")) == "Own name" && std::string(pythia::HeadsetName(-1, "Own name")) == "Own name",
+               "with the controllers as themselves, or nothing said, it keeps its own name");
+
         // One store for each hand.
         pythia::FingersOf(0).curl[1] = 0.25f;
         pythia::FingersOf(1).curl[1] = 0.75f;
