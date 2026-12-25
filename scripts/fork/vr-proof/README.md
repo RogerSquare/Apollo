@@ -154,6 +154,17 @@ bytes a hand for how far each finger is closed. Those come first, the runtime's 
 second, the buttons last; the log says which ("the hand as the headset's app sees it"), and when the
 line opens and closes.
 
+The session after (2026-12-25) showed the channel opening at both ends and nothing coming over it: the
+headset's hand tracking gave no tracked hand while both controllers were held. And with no hand seen
+the three lower fingers were shown closed whatever the grip did, so a game's hand hardly moved. So,
+with no hand seen, the hand is now shown as games show one on a controller that feels where fingers
+rest: a finger pressing is closed, one resting on its place half closed, one off it held out, the
+ring and little fingers going with the middle one. What a controller feels of resting fingers comes
+from CloudXR where it brings it, and from Pythia on the headset, which reads it off the controller and
+sends it at the end of the same message (a byte a controller). The log says once which fingers a
+controller was found to feel and by which way ("feels a resting finger"), every half minute between
+what and what each finger was shown, and if SteamVR refuses the skeleton.
+
 The same session showed CloudXR gives these controllers no velocity (the log's "speed is worked out
 here: CloudXR gives none"), and three readings of 12 m/s and over, which no hand does: a pose that
 jumps for one frame is no longer read as speed.

@@ -201,15 +201,28 @@ int main() {
 
         float shown[5];
         pythia::ControllerTouch idle;
-        // The hand not seen: taken to be holding the controller.
+        // The hand not seen, nothing pressed, and nothing known of resting fingers: a loose hand.
         pythia::FingerTargets(nullptr, idle, shown);
-        expect(shown[2] == 1.f && shown[3] == 1.f && shown[4] == 1.f, "unseen, the three lower fingers hold the controller");
+        expect(shown[2] < 0.5f && shown[3] < 0.5f && shown[4] < 0.5f, "unseen with the grip let go, the three lower fingers are loose, not shut");
+        expect(shown[3] >= 0.35f && shown[4] >= 0.35f, "and the last two never quite let go of the handle");
         expect(shown[1] < 0.5f, "unseen and off the trigger, the index finger is shown lifted");
         pythia::ControllerTouch pulling;
         pulling.trigger = 1.f;
         pulling.thumbDown = true;
         pythia::FingerTargets(nullptr, pulling, shown);
         expect(shown[1] == 1.f && shown[0] == 1.f, "unseen, a pulled trigger and a touched stick close the index finger and the thumb");
+        pythia::ControllerTouch gripping;
+        gripping.grip = 1.f;
+        pythia::FingerTargets(nullptr, gripping, shown);
+        expect(shown[2] == 1.f && shown[3] == 1.f && shown[4] == 1.f, "unseen, a pressed grip closes the three lower fingers");
+        // A controller found to feel resting fingers: one it does not feel is off its place.
+        pythia::ControllerTouch feeling;
+        feeling.knowsThumb = feeling.knowsIndex = feeling.knowsGrip = true;
+        pythia::FingerTargets(nullptr, feeling, shown);
+        expect(shown[0] == 0.f && shown[1] == 0.f && shown[2] < 0.2f, "felt nowhere, the thumb and index finger are held out and the middle finger is open");
+        feeling.triggerTouched = feeling.gripTouched = feeling.thumbDown = true;
+        pythia::FingerTargets(nullptr, feeling, shown);
+        expect(shown[0] == 1.f && shown[1] == 0.5f && shown[2] > 0.5f && shown[2] < 0.7f, "resting on their places, the fingers are half closed and the thumb down");
 
         // The hand seen with every finger straight.
         pythia::Fingers open;
@@ -237,6 +250,20 @@ int main() {
                "a short message or one of another kind is left alone");
         const uint8_t newer[14] = {'P', 'F', 2, 0x03};
         expect(!pythia::ReadFingerMessage(newer, sizeof(newer), 1), "and so is one of a version this does not know");
+
+        // What the controllers feel, at the end of a longer message.
+        const uint8_t felt[16] = {'P', 'F', 1, 0x00, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x80 | 2, 0x80 | 1 | 4};
+        expect(pythia::ReadFingerMessage(felt, sizeof(felt), 2000), "a message with what the controllers feel is read");
+        expect(pythia::TouchFromHeadset(0).read && pythia::TouchFromHeadset(0).index && !pythia::TouchFromHeadset(0).thumb &&
+                   !pythia::TouchFromHeadset(0).middle,
+               "the left controller feels the index finger and nothing else");
+        expect(pythia::TouchFromHeadset(1).thumb && pythia::TouchFromHeadset(1).middle && !pythia::TouchFromHeadset(1).index &&
+                   pythia::TouchFromHeadset(1).time == 2000,
+               "the right one the thumb and the middle finger");
+        expect(!pythia::FingersFromHeadset(1).seen, "and a hand that message does not see is no longer seen");
+        const uint8_t unread[16] = {'P', 'F', 1, 0x00, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
+        pythia::ReadFingerMessage(unread, sizeof(unread), 3000);
+        expect(!pythia::TouchFromHeadset(0).read && pythia::TouchFromHeadset(0).time == 2000, "a controller the app does not read says nothing new");
 
         // One store for each hand.
         pythia::FingersOf(0).curl[1] = 0.25f;
