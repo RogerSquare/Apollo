@@ -1938,6 +1938,7 @@ namespace nvhttp {
    * Arguments name what to change: `pitch`, `yaw`, `roll` (degrees), `x`, `y`, `z` (metres) for
    * the right hand, the same with `left.` in front for the left, `glove` (grip, fingers, hidden),
    * `grip` (middle, fist, none), `input` (auto, hands, controllers: what games are played with),
+   * `controller_like` (sense, touch: what games are told the headset's controllers are),
    * `controllers` (how many tracked controllers the headset has switched on) and `pause` (1 keeps
    * the hands' and controllers' buttons from the game for a few seconds, 0 gives them back).
    * Numbers go to the game the session is running. Answers with every value, a `name=value` line

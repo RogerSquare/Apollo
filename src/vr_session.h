@@ -172,8 +172,8 @@ namespace vr_session {
      * @brief Hand values by name, as a headset sends them.
      *
      * Names: pitch, yaw, roll, x, y, z for the right hand and the same with "left." in front
-     * for the left; glove; grip; input; pause (1 or 0); controllers (how many tracked controllers
-     * the headset has switched on). Unknown names and values that are not numbers are skipped.
+     * for the left; glove; grip; input; controller_like; pause (1 or 0); controllers (how many
+     * tracked controllers the headset has switched on). Unknown names and values that are not numbers are skipped.
      * Numbers go to the hold of the game the session is running, which gets its own hold the
      * first time; with no session, to the default.
      *

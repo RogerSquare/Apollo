@@ -431,6 +431,12 @@ namespace vr_session {
         }
         continue;
       }
+      if (name == "controller_like") {
+        if (is_controller_like(value)) {
+          controller_like = value;
+        }
+        continue;
+      }
       if (name == "controllers") {
         // Said by the headset as its controllers are switched on and off. Not something to save.
         if (const auto count = number_from(value); count && *count >= 0) {
@@ -477,7 +483,8 @@ namespace vr_session {
          << "grip=" << grip << '\n'
          << "input=" << input << '\n'
          << "controllers=" << controllers_seen << '\n'
-         << "using=" << (controllers_in_use() ? "controllers" : "hands") << '\n';
+         << "using=" << (controllers_in_use() ? "controllers" : "hands") << '\n'
+         << "controller_like=" << controller_like << '\n';
     for (const auto &names : {turns, shifts}) {
       for (auto name : names) {
         text << name << '=' << number(value_of(hands.right, name)) << '\n';
