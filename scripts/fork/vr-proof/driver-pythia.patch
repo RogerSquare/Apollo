@@ -1,5 +1,5 @@
 diff --git a/driver_cloudxr/ControllerDriver.cpp b/driver_cloudxr/ControllerDriver.cpp
-index a30f479..19f8762 100644
+index a30f479..ce321f0 100644
 --- a/driver_cloudxr/ControllerDriver.cpp
 +++ b/driver_cloudxr/ControllerDriver.cpp
 @@ -21,9 +21,13 @@
@@ -239,7 +239,7 @@ index a30f479..19f8762 100644
                  // Release all inputs while the hand has priority.
                  const auto updateButton = [&](Component index) {
                      XrActionStateGetInfo info = {XR_TYPE_ACTION_STATE_GET_INFO};
-@@ -686,7 +862,24 @@ namespace {
+@@ -686,7 +862,40 @@ namespace {
                                              "ControllerDriver_UpdateInputs_UpdateBooleanComponent",
                                              TLArg(!!state.isActive, "IsActive"),
                                              TLArg(!!state.currentState, "State"));
@@ -261,11 +261,27 @@ index a30f479..19f8762 100644
 +                            touch.thumbDown = true;
 +                        }
 +                    }
-+                    const bool value = state.currentState && !heldBack;
++                    // Pythia: the press of the trigger and of the grip is also made here from how far
++                    // each is pulled (PythiaHost.h, Pressed); and what was used is noted for the log.
++                    bool pressed = state.currentState;
++                    if (index == ComponentTriggerClick) {
++                        m_used.triggerClick = m_used.triggerClick || pressed;
++                        pressed = pressed || m_triggerPressed;
++                    } else if (index == ComponentGripClick) {
++                        m_used.gripClick = m_used.gripClick || pressed;
++                        pressed = pressed || m_gripPressed;
++                    } else if (index == ComponentThumbstickClick) {
++                        m_used.stickPressed = m_used.stickPressed || pressed;
++                    } else if (index == ComponentButton1) {
++                        m_used.upper = m_used.upper || pressed;
++                    } else if (index == ComponentButton2) {
++                        m_used.lower = m_used.lower || pressed;
++                    }
++                    const bool value = pressed && !heldBack;
                      vr::VRDriverInput()->UpdateBooleanComponent(m_components[index], value, 0.0);
                      if (index == ComponentThumbstickClick) {
                          thumbstickClickState = value;
-@@ -701,8 +894,16 @@ namespace {
+@@ -701,8 +910,22 @@ namespace {
                                              "ControllerDriver_UpdateInputs_UpdateScalarComponent",
                                              TLArg(!!state.isActive, "IsActive"),
                                              TLArg(state.currentState, "State"));
@@ -274,8 +290,14 @@ index a30f479..19f8762 100644
 +                    }
 +                    if (index == ComponentTrigger) {
 +                        touch.trigger = state.currentState;
++                        m_triggerPressed = pythia::Pressed(state.currentState, m_triggerPressed);
++                        m_used.trigger = std::max(m_used.trigger, state.currentState);
 +                    } else if (index == ComponentGrip) {
 +                        touch.grip = state.currentState;
++                        m_gripPressed = pythia::Pressed(state.currentState, m_gripPressed);
++                        m_used.grip = std::max(m_used.grip, state.currentState);
++                    } else if (std::abs(state.currentState) > 0.5f) {
++                        m_used.stickMoved = true;
 +                    }
                      vr::VRDriverInput()->UpdateScalarComponent(
 -                        m_components[index], m_isYieldingToHand ? 0.f : state.currentState, 0.0);
@@ -283,7 +305,15 @@ index a30f479..19f8762 100644
                  };
  
                  updateAnalog(ComponentTrigger);
-@@ -742,13 +943,28 @@ namespace {
+@@ -730,6 +953,7 @@ namespace {
+                                             TLArg(!!state.isActive, "IsActive"),
+                                             TLArg(!!state.currentState, "State"));
+                     emulatedMenuClickState = state.currentState;
++                    m_used.menu = m_used.menu || state.currentState;
+ 
+                     // Now combine L3+R3.
+                     info.action = m_thumbstickAltAction.Get();
+@@ -742,13 +966,52 @@ namespace {
  
                      vr::VRDriverInput()->UpdateBooleanComponent(m_components[ComponentMenu],
                                                                  m_useSystemButton && emulatedMenuClickState &&
@@ -299,6 +329,30 @@ index a30f479..19f8762 100644
 +                // Pythia: the hand on the controller, for games that draw one.
 +                UpdateFingers(time, touch);
 +
++                // Pythia: every half minute, which of this controller's parts were used, and for the
++                // trigger and grip whether CloudXR's own press arrived as well as the pull: to hold
++                // against "the controllers do not work well" in a game.
++                if (!m_usedSince) {
++                    m_usedSince = time;
++                } else if (time - m_usedSince > 30'000'000'000) {
++                    const Used& used = m_used;
++                    if (used.trigger > 0.1f || used.grip > 0.1f || used.stickMoved || used.stickPressed || used.upper ||
++                        used.lower || used.menu) {
++                        DriverLog("Pythia: %s controller in the last half minute: trigger pulled to %.2f (CloudXR's own "
++                                  "press: %s), grip to %.2f (CloudXR's own press: %s)%s%s%s%s%s",
++                                  isLeft ? "left" : "right",
++                                  used.trigger, used.triggerClick ? "arrived" : "never",
++                                  used.grip, used.gripClick ? "arrived" : "never",
++                                  used.stickMoved ? ", stick moved" : "",
++                                  used.stickPressed ? ", stick pressed" : "",
++                                  used.upper ? ", upper button" : "",
++                                  used.lower ? ", lower button" : "",
++                                  used.menu ? ", menu button" : "");
++                    }
++                    m_used = {};
++                    m_usedSince = time;
++                }
++
 +                // Pythia: for the pause above, and once in the log whether CloudXR is sending this side's
 +                // buttons at all (a pose can arrive without them).
 +                m_isSqueezing = squeezing;
@@ -313,7 +367,7 @@ index a30f479..19f8762 100644
              }
  
              TraceLoggingWriteStop(local, "ControllerDriver_UpdateInputsState");
-@@ -758,6 +974,212 @@ namespace {
+@@ -758,6 +1021,212 @@ namespace {
              return m_deviceIndex;
          }
  
@@ -526,7 +580,7 @@ index a30f479..19f8762 100644
          bool IsTracked() const override {
              return m_isTracked;
          }
-@@ -790,6 +1212,49 @@ namespace {
+@@ -790,6 +1259,65 @@ namespace {
          bool m_useSystemButton = true;
          bool m_isTracked = false;
          bool m_isYieldingToHand = false;
@@ -550,6 +604,22 @@ index a30f479..19f8762 100644
 +        float m_openPose[k_BoneCount][7] = {};
 +        float m_curl[5] = {1.f, 1.f, 1.f, 1.f, 1.f};
 +        XrTime m_fingersAt = 0;
++        // Pythia: the press made here of the trigger and the grip, and what was used since last said.
++        bool m_triggerPressed = false;
++        bool m_gripPressed = false;
++        struct Used {
++            float trigger = 0;
++            float grip = 0;
++            bool triggerClick = false;
++            bool gripClick = false;
++            bool stickMoved = false;
++            bool stickPressed = false;
++            bool upper = false;
++            bool lower = false;
++            bool menu = false;
++        };
++        Used m_used;
++        XrTime m_usedSince = 0;
 +        int m_saidFingersSource = 0;
 +        // Which resting fingers this controller has been found to feel, from either source.
 +        static constexpr int k_FeelsThumb = 1;
@@ -1863,10 +1933,10 @@ index 1748129..e453434 100644
          XrFrameState m_frameState = {XR_TYPE_FRAME_STATE};
 diff --git a/driver_cloudxr/PythiaHost.h b/driver_cloudxr/PythiaHost.h
 new file mode 100644
-index 0000000..9dc1c5c
+index 0000000..1311b94
 --- /dev/null
 +++ b/driver_cloudxr/PythiaHost.h
-@@ -0,0 +1,500 @@
+@@ -0,0 +1,511 @@
 +// Pythia: what Pythia Host tells this driver, for the parts of it that are not a hand.
 +//
 +// Pythia Host keeps a small text file of name=value lines for the driver while a game runs. Its place is
@@ -2288,6 +2358,17 @@ index 0000000..9dc1c5c
 +        }
 +        const double closed = (1.05 - tipToIndexKnuckle / palmWidth) / 0.5;
 +        return (float)(closed < 0 ? 0 : closed > 1 ? 1 : closed);
++    }
++
++    // Whether a trigger or a grip counts as pressed, from how far it is pulled: pressed from three
++    // quarters of the way, and let go again below six tenths, so that a finger resting at the edge does
++    // not chatter.
++    //
++    // A game may bind the press and not the pull (DeoVR binds the right trigger's "click" to choose what
++    // is pointed at). The stream brings the pull; the press was left to the runtime to make of it, and
++    // nothing recorded whether it did. The driver now makes it too, and says which of the two arrived.
++    inline bool Pressed(float pull, bool pressedBefore) {
++        return pull >= (pressedBefore ? 0.6f : 0.75f);
 +    }
 +
 +    // What the controller itself knows of the hand on it.
