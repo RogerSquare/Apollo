@@ -520,8 +520,36 @@ own settings are put back after every session, so nothing of ours can live there
 
 `GET /vr/hands` reads them and, for a device with the right to launch, changes what its
 arguments name: `pitch`, `yaw`, `roll` (degrees), `x`, `y`, `z` (metres), the same with `left.`
-in front, `glove` (`grip`, `fingers`, `hidden`), `grip` (`middle`, `fist`, `none`), and `pause`
-(`1` keeps the hands' buttons from the game for eight seconds, `0` gives them back).
+in front, `glove` (`grip`, `fingers`, `hidden`), `grip` (`middle`, `fist`, `none`), `input`
+and `controllers` (see Controllers below), and `pause` (`1` keeps the hands' and the
+controllers' buttons from the game for eight seconds, `0` gives them back).
+
+### Controllers
+
+A headset can have tracked controllers of its own (PlayStation VR2 Sense on a Vision Pro). The
+driver has always known them: it reads them from CloudXR as Oculus Touch controllers and gives
+them to SteamVR as PlayStation VR2 Sense, with its own bindings and pictures. What it cannot do
+is tell them from hands. CloudXR presents a bare hand as a controller as well, so going by what
+is tracked, hand and "controller" kept taking each other's place, and with it the game's hands
+and guns. So which of the two a game gets is said, not seen:
+
+- `input` (saved): `auto`, `hands` or `controllers`. On `auto` it is the controllers while the
+  headset says it has any switched on, and the hands when it has none.
+- `controllers=<n>` on `/vr/hands`: the headset saying how many it has on, as that changes and
+  every so often while it plays. Kept for the session it was said in, not saved.
+- `controller_like` (saved): `sense` or `touch`, what games are told the controllers are. For
+  a game with no bindings for PlayStation controllers. Read by the driver when SteamVR starts.
+
+The answer of `/vr/hands` carries `input`, `controllers` and `using` (`hands` or `controllers`),
+and the driver's file two more lines: `input_now` (`hands` or `controllers`) and
+`controller_like`. The driver follows `input_now` while a game runs (`PythiaHost.h` in
+`driver-pythia.patch`); a driver from before, or one with nothing said, plays with hands only as
+it did. A pause holds the controllers' buttons back as it does the hands', and on each side the
+driver writes into SteamVR's log what CloudXR presents there, whether it is tracked and whether
+its buttons arrive (`Pythia:` lines in `vrserver.txt`).
+
+Not yet seen with real controllers (written 2026-12-24): whether a Vision Pro sends them to
+CloudXR through Apple's streaming session at all, how they sit in a game, and vibration.
 
 ### Local API and the web UI
 
@@ -529,7 +557,7 @@ in front, `glove` (`grip`, `fingers`, `hidden`), `grip` (`middle`, `fist`, `none
 | --- | --- |
 | `GET /api/vr` | Settings, every hold, the session, what the tray found on the PC, the OpenXR runtime now |
 | `POST /api/vr/sync` | The tray's report in; requests and settings out |
-| `POST /api/vr/settings` | `kit` (the VR folder), `address`, `glove`, `grip`, `openxr_switch` |
+| `POST /api/vr/settings` | `kit` (the VR folder), `address`, `glove`, `grip`, `input`, `controller_like`, `openxr_switch` |
 | `POST /api/vr/hold` | Set a game's hold (`key`, `right`, `left`) or remove it (`remove`) |
 | `POST /api/vr/stop` | End the session |
 
@@ -540,7 +568,8 @@ Saved in `config\pythia-host-vr.json`. The web UI's VR page shows all of it.
 - The installer does not set up VR: the VR folder is built with `build.ps1` on a PC with the
   build tools, and the firewall rules for CloudXR are added by `firewall.ps1`.
 - Game sound in the headset has not been checked.
-- Controllers for the headset, vibration, and a gamepad during a VR session.
+- The headset's controllers are built in and not yet tried on a headset (see Controllers).
+  A gamepad during a VR session is not there.
 - Whether the PC's desk monitor and desk audio rules should apply to VR sessions.
 
 ## Tests

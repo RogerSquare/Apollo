@@ -93,6 +93,34 @@
       </div>
     </section>
 
+    <!-- Hands or controllers -->
+    <section class="fl-group mb-0" aria-labelledby="input-h" v-if="vr">
+      <h2 id="input-h">{{ $t('fork.vr_controllers') }}</h2>
+      <div class="fl-row">
+        <svg class="row-icon" width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><circle cx="7" cy="7" r="3.500"/><path d="M5.500 10.200 7 17h2.500l1-6.500"/><circle cx="14.500" cy="6" r="1.500"/></svg>
+        <div class="fl-row-text">
+          <label class="fl-row-title" for="input">{{ $t('fork.vr_input') }}</label>
+          <div class="fl-row-desc" id="input-desc">{{ inputDesc }}</div>
+        </div>
+        <select id="input" class="form-select vr-ctl" :disabled="busy" v-model="input" @change="save({ input })" aria-describedby="input-desc">
+          <option value="auto">{{ $t('fork.vr_input_auto') }}</option>
+          <option value="hands">{{ $t('fork.vr_input_hands') }}</option>
+          <option value="controllers">{{ $t('fork.vr_input_controllers') }}</option>
+        </select>
+      </div>
+      <div class="fl-row">
+        <svg class="row-icon" width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><rect x="3" y="5" width="14" height="10" rx="3"/><path d="M7 8.500v3M5.500 10h3"/><circle cx="13.500" cy="10" r="1"/></svg>
+        <div class="fl-row-text">
+          <label class="fl-row-title" for="controller-like">{{ $t('fork.vr_controller_like') }}</label>
+          <div class="fl-row-desc">{{ $t('fork.vr_controller_like_desc') }}</div>
+        </div>
+        <select id="controller-like" class="form-select vr-ctl" :disabled="busy" v-model="controllerLike" @change="save({ controller_like: controllerLike })">
+          <option value="sense">{{ $t('fork.vr_controller_like_sense') }}</option>
+          <option value="touch">{{ $t('fork.vr_controller_like_touch') }}</option>
+        </select>
+      </div>
+    </section>
+
     <!-- Hands -->
     <section class="fl-group mb-0" aria-labelledby="hands-h" v-if="vr">
       <h2 id="hands-h">{{ $t('fork.vr_hands') }}</h2>
@@ -188,6 +216,7 @@
       return {
         vr: null, error: '', busy: false,
         kit: '', address: '', glove: 'grip', grip: 'middle', openxrSwitch: false,
+        input: 'auto', controllerLike: 'sense',
         editing: null, draft: null, fields: FIELDS,
       }
     },
@@ -223,6 +252,16 @@
         if (this.vr.cannot_start) return this.vr.cannot_start
         return this.$t('fork.vr_ready_desc')
       },
+      // What the choice means, and while a game is being played, what the headset has and which
+      // of the two the game is getting. A Pythia Host from before there was a choice says nothing.
+      inputDesc() {
+        const chosen = this.vr.settings.input || 'auto'
+        const words = this.$t('fork.vr_input_desc_' + chosen)
+        const now = this.vr.controllers
+        if (!this.running || !now) return words
+        const has = this.$t(now.seen ? 'fork.vr_input_headset_has' : 'fork.vr_input_headset_none', { n: now.seen })
+        return words + ' ' + has + ' ' + this.$t(now.in_use ? 'fork.vr_input_now_controllers' : 'fork.vr_input_now_hands')
+      },
       openxrDesc() {
         const x = this.vr.openxr || {}
         const name = x.name || this.$t('fork.vr_openxr_none')
@@ -246,7 +285,13 @@
           this.address = vr.settings.address
           this.glove = vr.settings.glove
           this.grip = vr.settings.grip
+          this.input = vr.settings.input || 'auto'
+          this.controllerLike = vr.settings.controller_like || 'sense'
           this.openxrSwitch = !!vr.settings.openxr_switch
+        } else if (document.activeElement?.id !== 'input') {
+          // This one is also changed from the headset, in the middle of a game: follow it, unless
+          // it is being chosen here right now.
+          this.input = vr.settings.input || 'auto'
         }
       },
       async refresh(all) {
