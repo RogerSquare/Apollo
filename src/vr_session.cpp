@@ -155,12 +155,22 @@ namespace vr_session {
     return word == "middle" || word == "fist" || word == "none";
   }
 
+  bool is_input(std::string_view word) {
+    return word == "auto" || word == "hands" || word == "controllers";
+  }
+
+  bool is_controller_like(std::string_view word) {
+    return word == "sense" || word == "touch";
+  }
+
   nlohmann::json store_t::saved() const {
     nlohmann::json tree;
     tree["kit"] = kit;
     tree["address"] = address;
     tree["glove"] = glove;
     tree["grip"] = grip;
+    tree["input"] = input;
+    tree["controller_like"] = controller_like;
     tree["openxr_switch"] = openxr_switch;
     // Kept on disk so that a host that was restarted in the middle of a session still knows
     // what to put back.
@@ -188,6 +198,12 @@ namespace vr_session {
     }
     if (const auto word = text_of(tree, "grip"); is_grip(word)) {
       grip = word;
+    }
+    if (const auto word = text_of(tree, "input"); is_input(word)) {
+      input = word;
+    }
+    if (const auto word = text_of(tree, "controller_like"); is_controller_like(word)) {
+      controller_like = word;
     }
     if (tree.contains("openxr_switch") && tree["openxr_switch"].is_boolean()) {
       openxr_switch = tree["openxr_switch"].get<bool>();
@@ -265,6 +281,13 @@ namespace vr_session {
     return back;
   }
 
+  bool store_t::controllers_in_use() const {
+    if (input == "controllers") {
+      return true;
+    }
+    return input == "auto" && controllers_seen > 0;
+  }
+
   std::string store_t::hold_key(int app_id) const {
     const auto own = std::to_string(app_id);
     return app_id > 0 && holds.contains(own) ? own : std::string {default_hold};
@@ -285,6 +308,11 @@ namespace vr_session {
       }
     }
     synced_at = now;
+    // What a headset said about its controllers was about the session it was playing. Once that
+    // is over (and no new one has just been asked for), the next one starts from hands.
+    if (!session_active(now) && (asked_at == 0 || now - asked_at > asked_seconds)) {
+      controllers_seen = 0;
+    }
 
     nlohmann::json answer;
     answer["status"] = true;
@@ -313,6 +341,8 @@ namespace vr_session {
     // What was asked before and not yet collected is overtaken by this.
     requests.clear();
     requests.push_back({{"action", "start"}, {"appid", app_id}, {"device", device}, {"address", address}});
+    // A new session: whichever headset plays it says what it has.
+    controllers_seen = 0;
     asked_app = app_id;
     asked_at = now;
   }
@@ -395,6 +425,19 @@ namespace vr_session {
         }
         continue;
       }
+      if (name == "input") {
+        if (is_input(value)) {
+          input = value;
+        }
+        continue;
+      }
+      if (name == "controllers") {
+        // Said by the headset as its controllers are switched on and off. Not something to save.
+        if (const auto count = number_from(value); count && *count >= 0) {
+          controllers_seen = static_cast<int>(std::min<double>(*count, most_controllers));
+        }
+        continue;
+      }
       if (name == "pause") {
         // A time, not a switch: a headset that goes away in the middle cannot leave the hands
         // without their trigger.
@@ -431,7 +474,10 @@ namespace vr_session {
     std::ostringstream text;
     text << "like=touch\n"
          << "glove=" << glove << '\n'
-         << "grip=" << grip << '\n';
+         << "grip=" << grip << '\n'
+         << "input=" << input << '\n'
+         << "controllers=" << controllers_seen << '\n'
+         << "using=" << (controllers_in_use() ? "controllers" : "hands") << '\n';
     for (const auto &names : {turns, shifts}) {
       for (auto name : names) {
         text << name << '=' << number(value_of(hands.right, name)) << '\n';
@@ -466,7 +512,11 @@ namespace vr_session {
     }
     text << "glove=" << glove << '\n'
          << "grip=" << grip << '\n'
-         << "pause_until=" << pause_until << '\n';
+         << "pause_until=" << pause_until << '\n'
+         // For the parts of the driver that are not a hand: which of the two games get, and what
+         // they are told the controllers are (that one is read when SteamVR starts).
+         << "input_now=" << (controllers_in_use() ? "controllers" : "hands") << '\n'
+         << "controller_like=" << controller_like << '\n';
     return text.str();
   }
 
@@ -479,6 +529,12 @@ namespace vr_session {
     }
     if (body.contains("grip") && !is_grip(text_of(body, "grip"))) {
       return "grip is one of middle, fist, none";
+    }
+    if (body.contains("input") && !is_input(text_of(body, "input"))) {
+      return "input is one of auto, hands, controllers";
+    }
+    if (body.contains("controller_like") && !is_controller_like(text_of(body, "controller_like"))) {
+      return "controller_like is one of sense, touch";
     }
     for (const char *name : {"kit", "address"}) {
       if (body.contains(name) && !body[name].is_string()) {
@@ -506,6 +562,12 @@ namespace vr_session {
     }
     if (body.contains("grip")) {
       grip = text_of(body, "grip");
+    }
+    if (body.contains("input")) {
+      input = text_of(body, "input");
+    }
+    if (body.contains("controller_like")) {
+      controller_like = text_of(body, "controller_like");
     }
     return {};
   }
@@ -536,7 +598,9 @@ namespace vr_session {
     tree["cannot_start"] = cannot_start(now);
     tree["state"] = device_status(now);
     tree["pc"] = companion_alive(now) ? pc : nlohmann::json::object();
-    tree["settings"] = {{"kit", kit}, {"address", address}, {"glove", glove}, {"grip", grip}, {"openxr_switch", openxr_switch}};
+    tree["settings"] = {{"kit", kit}, {"address", address}, {"glove", glove}, {"grip", grip}, {"input", input}, {"controller_like", controller_like}, {"openxr_switch", openxr_switch}};
+    // What the headset playing now has said it has, and which of the two games are getting.
+    tree["controllers"] = {{"seen", controllers_seen}, {"in_use", controllers_in_use()}};
     auto &list = tree["holds"] = nlohmann::json::array();
     // The default always shows, set or not: it is what every game without its own uses.
     auto first = hands_json(holds.contains(std::string {default_hold}) ? holds.at(std::string {default_hold}) : hands_t {});

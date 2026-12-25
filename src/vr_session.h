@@ -78,6 +78,12 @@ namespace vr_session {
   bool is_glove(std::string_view word);
   /// The gesture that stands in for the grip button: "middle" (middle-finger pinch), "fist" or "none".
   bool is_grip(std::string_view word);
+  /// What the wearer plays with: "auto" (controllers when the headset has them, else hands), "hands" or "controllers".
+  bool is_input(std::string_view word);
+  /// What games are told the headset's controllers are: "sense" (PlayStation VR2 Sense) or "touch" (Oculus Touch).
+  bool is_controller_like(std::string_view word);
+  /// More tracked controllers than this are not believed of a headset.
+  constexpr int most_controllers = 4;
 
   /**
    * @brief Everything kept about VR, with no file or clock of its own, so that it can be tested.
@@ -89,6 +95,10 @@ namespace vr_session {
     std::string address;  ///< The address headsets connect to. Empty: the companion app chooses.
     std::string glove = "grip";
     std::string grip = "middle";
+    /// Hands or the headset's tracked controllers. A headset presents a bare hand to the PC as a
+    /// controller as well, so which of the two a game gets has to be said; it is not seen.
+    std::string input = "auto";
+    std::string controller_like = "sense";
     std::map<std::string, hands_t> holds;  ///< By Steam app id, or default_hold.
     /// The owner allows SteamVR to be made the PC's OpenXR runtime for the length of a session.
     bool openxr_switch = false;
@@ -106,6 +116,9 @@ namespace vr_session {
     nlohmann::json pc = nlohmann::json::object();
     std::int64_t synced_at = 0;
     std::int64_t pause_until = 0;
+    /// How many tracked controllers the headset last said it has switched on. For the session it
+    /// was said in: nobody says "none" for a headset that has gone.
+    int controllers_seen = 0;
     std::vector<nlohmann::json> requests;
     /// The last start asked for, and when: until the companion app reports on it, a device that
     /// asks where the session is must not be told about the one before (still idle, or failed).
@@ -134,6 +147,9 @@ namespace vr_session {
      * @return The file to put back once it has been silent for companion_gone_seconds, else empty.
      */
     std::string openxr_abandoned(const std::string &current, std::int64_t now);
+    /// Whether games get the controllers now (and not the hands): as chosen, or on "auto" when the
+    /// headset has said it has some.
+    bool controllers_in_use() const;
     /// The name of the hold a session for `app_id` uses: its own if it has one, else the default.
     std::string hold_key(int app_id) const;
     hands_t hold_for(int app_id) const;
@@ -156,16 +172,18 @@ namespace vr_session {
      * @brief Hand values by name, as a headset sends them.
      *
      * Names: pitch, yaw, roll, x, y, z for the right hand and the same with "left." in front
-     * for the left; glove; grip; pause (1 or 0). Unknown names and values that are not numbers
-     * are skipped. Numbers go to the hold of the game the session is running, which gets its own
-     * hold the first time; with no session, to the default.
+     * for the left; glove; grip; input; pause (1 or 0); controllers (how many tracked controllers
+     * the headset has switched on). Unknown names and values that are not numbers are skipped.
+     * Numbers go to the hold of the game the session is running, which gets its own hold the
+     * first time; with no session, to the default.
      *
      * @return Whether anything that is saved has changed.
      */
     bool change_hands(const std::map<std::string, std::string> &values, std::int64_t now);
     /// The same names and values, a line each, for the headset: what `change_hands` reads.
     std::string hands_text(std::int64_t now) const;
-    /// The file the SteamVR driver reads: the hold in use now, the two choices and the pause.
+    /// The file the SteamVR driver reads: the hold in use now, the choices, the pause, and whether
+    /// games get the hands or the controllers.
     std::string hands_file(std::int64_t now) const;
 
     /// From the web UI. Returns what was wrong, or empty.

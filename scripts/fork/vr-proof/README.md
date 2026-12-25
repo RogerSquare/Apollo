@@ -104,6 +104,33 @@ quarter turn off, at the wrist, pointing about 40 degrees low. `driver-pythia.pa
   trigger, grip or menu. Pythia's adjust window keeps moving it on while it is open, so the pinches
   that work the window are not shots; it runs out by itself if the headset goes away.
 
+## Hands or the headset's controllers
+
+The driver has upstream's support for a headset's own tracked controllers (PlayStation VR2 Sense on
+a Vision Pro): it reads them from CloudXR as Oculus Touch controllers and gives them to SteamVR as
+"PlayStation VR2 Sense", or as Oculus Touch (`motion_controllers_personality` 1). What it cannot do
+is tell them from bare hands, which CloudXR presents as controllers too. So Pythia Host says which
+the game gets, in the same small file it keeps the hand numbers in (`hand_settings_file`), and the
+driver follows it while a game runs (`PythiaHost.h`, which the patch adds):
+
+- `input_now=controllers`: the hand never has the role. `input_now=hands`: the hand always has it,
+  as with `hands_only`. Without the line the driver's own settings decide, as before.
+- `controller_like=sense|touch`: what games are told the controllers are, ahead of the setting.
+  Read when SteamVR starts.
+- `pause_until` holds the controllers' buttons back as it does the hands', and a trigger or grip
+  still held when the pause ends is waited out.
+
+For reading after a test, in SteamVR's `vrserver.txt` (all begin `Pythia:`): what Pythia Host says
+the game gets, whenever that changes; on each side what CloudXR presents (`.../oculus/touch_controller`,
+or nothing), whether the controller is tracked while it is the game's, and whether its buttons
+arrive; what the controllers were presented to games as.
+
+`checks\host_file_check.cpp` tries the file's reading without SteamVR (how to build it is at its top).
+
+Not yet seen with real controllers (2026-12-24): whether a Vision Pro sends them through Apple's
+streaming session to CloudXR, where a game then draws them, and vibration. Upstream notes that
+CloudXR does not pass a menu button, and takes both thumbsticks pressed together for it.
+
 `hands.py` shows and changes the numbers while SteamVR runs (`hands.py set pitch 10`). It needs the
 OpenVR bindings for Python (`pip install --target <folder> openvr`, then `PYTHONPATH=<folder>`).
 
