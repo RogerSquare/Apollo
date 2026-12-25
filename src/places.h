@@ -13,10 +13,14 @@
  *   `Crypt room.depth.png`     how far away everything in the picture is        ("depth")
  *   `Crypt room.motion.mp4`    a looping film of what moves in the place        ("motion")
  *   `Crypt room.motion.json`   where each part of that film belongs             ("motion-map")
+ *   `Crypt room.<part>.<end>`  any other part: its name is `<part>` (lower-case letters,
+ *                              digits, hyphens), its ending one of jpg, jpeg, png, heic, heif,
+ *                              mp4, json, bin. The headset app's solid model of a place comes
+ *                              this way, as "scan" and "scan-picture".
  *
  * Nothing else in the folder is offered, and nothing outside it can be asked for: a device
- * names a place by the name the list gave it and a part by one of the names above, and both
- * are looked up, never joined to a path.
+ * names a place by the name the list gave it and a part by its name, and both are looked up
+ * among the files that are there, never joined to a path.
  */
 #pragma once
 
@@ -54,8 +58,7 @@ namespace places {
   /**
    * @brief The file behind one of a folder's places.
    * @param id The place's `id` from the list.
-   * @param part "picture", or the name of one of its parts ("card", "depth", "motion",
-   * "motion-map").
+   * @param part "picture", or the name of one of its parts as the list gave it.
    * @return Nothing if the folder has no such place, or the place no such part.
    */
   std::optional<std::filesystem::path> file(const std::filesystem::path &dir, const std::string &id, const std::string &part);

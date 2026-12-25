@@ -9,6 +9,8 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdlib>
+#include <map>
+#include <set>
 #include <system_error>
 #include <vector>
 
@@ -37,6 +39,19 @@ namespace places {
       {"motion-map", ".motion.json"},
     };
 
+    /// Whether text can be a part's name: lower-case letters, digits and hyphens, not long.
+    bool is_part_name(const std::string &text) {
+      return !text.empty() && text.size() <= 24 && std::all_of(text.begin(), text.end(), [](unsigned char letter) {
+        return (letter >= 'a' && letter <= 'z') || (letter >= '0' && letter <= '9') || letter == '-';
+      });
+    }
+
+    bool is_known_part(const std::string &name) {
+      return std::any_of(std::begin(PARTS), std::end(PARTS), [&](const part_name_t &part) {
+        return name == part.name;
+      });
+    }
+
     std::string utf8(const fs::path &path) {
       const auto text = path.u8string();
       return {text.begin(), text.end()};
@@ -64,22 +79,66 @@ namespace places {
       return part_of(picture, CARD_ENDING);
     }
 
+    /// The files that are parts of a place, by the part's name. The four with names of their
+    /// own (PARTS), and any other file beside the place called `<place>.<part>.<ending>` whose
+    /// ending is one a part may have: the headset app can then be given new kinds of part
+    /// without this program being changed.
+    std::map<std::string, fs::path> part_files(const fs::path &picture) {
+      std::map<std::string, fs::path> found;
+      const auto usable = [](const fs::path &file) {
+        std::error_code ec;
+        if (!fs::is_regular_file(file, ec) || ec) {
+          return false;
+        }
+        const auto bytes = fs::file_size(file, ec);
+        return !ec && bytes > 0 && bytes <= MAX_BYTES;
+      };
+      for (const auto &part : PARTS) {
+        const auto file = part_of(picture, part.ending);
+        if (usable(file)) {
+          found[part.name] = file;
+        }
+      }
+      try {
+        const auto lead = utf8(picture.stem()) + ".";
+        std::error_code ec;
+        for (fs::directory_iterator it {picture.parent_path(), ec}, end; !ec && it != end; it.increment(ec)) {
+          const auto &file = it->path();
+          if (file == picture || content_type(file).empty()) {
+            continue;
+          }
+          const auto stem = utf8(file.stem());       // "Crypt room.scan" of "Crypt room.scan.bin"
+          if (!stem.starts_with(lead)) {
+            continue;
+          }
+          const auto name = stem.substr(lead.size());
+          if (!is_part_name(name) || is_known_part(name) || found.contains(name) || !usable(file)) {
+            continue;
+          }
+          // The four named parts' own files are not offered a second time under another name.
+          const auto whole = lower(utf8(file.filename()));
+          if (std::any_of(std::begin(PARTS), std::end(PARTS), [&](const part_name_t &part) {
+                return whole.ends_with(part.ending);
+              })) {
+            continue;
+          }
+          found[name] = file;
+        }
+      } catch (const std::exception &) {
+        // A name that will not go into UTF-8: not a part.
+      }
+      return found;
+    }
+
     /// The parts a place has, each with its size and when it was written.
     nlohmann::json parts_of(const fs::path &picture) {
       auto found = nlohmann::json::object();
-      for (const auto &part : PARTS) {
+      for (const auto &[name, file] : part_files(picture)) {
         std::error_code ec;
-        const auto file = part_of(picture, part.ending);
-        if (!fs::is_regular_file(file, ec) || ec) {
-          continue;
-        }
         const auto bytes = fs::file_size(file, ec);
-        if (ec || bytes == 0 || bytes > MAX_BYTES) {
-          continue;
-        }
         const auto written = fs::last_write_time(file, ec);
         const auto modified = ec ? 0 : std::chrono::duration_cast<std::chrono::seconds>(std::chrono::file_clock::to_sys(written).time_since_epoch()).count();
-        found[part.name] = {{"bytes", bytes}, {"modified", static_cast<std::int64_t>(modified)}};
+        found[name] = {{"bytes", bytes}, {"modified", static_cast<std::int64_t>(modified)}};
       }
       return found;
     }
@@ -119,6 +178,16 @@ namespace places {
           // A name that will not go into UTF-8: not offered.
         }
       }
+      // A picture named after another picture in the folder, with a part's name added
+      // ("Crypt room.depth.png" beside "Crypt room.jpg"), is that place's part, not a place.
+      std::set<std::string> stems;
+      for (const auto &place : found) {
+        stems.insert(place.name);
+      }
+      std::erase_if(found, [&](const place_t &place) {
+        const auto dot = place.name.rfind('.');
+        return dot != std::string::npos && dot > 0 && is_part_name(place.name.substr(dot + 1)) && stems.contains(place.name.substr(0, dot));
+      });
       std::sort(found.begin(), found.end(), [](const place_t &a, const place_t &b) {
         const auto left = lower(a.name);
         const auto right = lower(b.name);
@@ -169,15 +238,9 @@ namespace places {
     if (id.empty()) {
       return std::nullopt;
     }
-    // The part is one of a few names, each with its own ending: nothing of the device's
-    // wording goes into the file's name.
-    const char *ending = nullptr;
-    for (const auto &known : PARTS) {
-      if (part == known.name) {
-        ending = known.ending;
-      }
-    }
-    if (part != "picture" && !ending) {
+    // The part is looked up among the files found beside the place: nothing of the device's
+    // wording goes into a file's name.
+    if (part != "picture" && !is_part_name(part)) {
       return std::nullopt;
     }
     for (const auto &place : read(dir)) {
@@ -187,13 +250,9 @@ namespace places {
       if (part == "picture") {
         return place.picture;
       }
-      const auto file = part_of(place.picture, ending);
-      std::error_code ec;
-      if (!fs::is_regular_file(file, ec) || ec) {
-        return std::nullopt;
-      }
-      const auto bytes = fs::file_size(file, ec);
-      return ec || bytes == 0 || bytes > MAX_BYTES ? std::nullopt : std::optional {file};
+      const auto files = part_files(place.picture);
+      const auto found = files.find(part);
+      return found == files.end() ? std::nullopt : std::optional {found->second};
     }
     return std::nullopt;
   }
@@ -223,6 +282,9 @@ namespace places {
     }
     if (ending == ".json") {
       return "application/json";
+    }
+    if (ending == ".bin") {
+      return "application/octet-stream";
     }
     return {};
   }
