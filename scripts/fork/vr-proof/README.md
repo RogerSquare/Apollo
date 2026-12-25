@@ -230,6 +230,20 @@ spazzing and nothing triggers when I do the pinch". Two separate things, both in
 
 Not tried: bare hands with the controllers switched off, which would say whether the jumps are theirs.
 
+The session with those two changes (02:25): pointing "seems more stable", and "the pinch input doesnt
+work". The counts: the left hand clean (0 to 11 samples not believed in ten seconds), the right hand
+with 54 to 222 of 900 not believed, the furthest 60 cm off, which is not shake: the stream has the right
+hand in two places. And the pinch was pressed, by this driver's count, twelve times in the first half
+minute, with SteamVR taking DeoVR's bindings for the hand without complaint (the "Invalid input type"
+warnings about `/input/trigger` turned out to be about SteamVR's own dashboard binding for the Touch
+controllers, not DeoVR's: the reasoning above about the remapping was wrong, though the remapping is
+no worse for being said outright). What DeoVR does is in its code: it sends buttons only to the device
+its OpenVR plugin has made an `OpenVRController` of, and that plugin goes by the maker's name: any
+"OpenVR Controller" made by "Oculus", and some of HTC's, Valve's and Windows Mixed Reality's by name.
+The hand said it was made by "Hand Tracking". It now says "Oculus" while games are told the
+controllers are Oculus Touch (`HandMaker` in `PythiaHost.h`), and keeps its own otherwise. DeoVR also
+goes by the trigger's pull (over half), not its press.
+
 The same session showed CloudXR gives these controllers no velocity (the log's "speed is worked out
 here: CloudXR gives none"), and three readings of 12 m/s and over, which no hand does: a pose that
 jumps for one frame is no longer read as speed.

@@ -341,6 +341,11 @@ int main() {
             expect(steady.Believes(at + 400'000'000, {3, 1, 0}, {0, 0, 0, 1}), "a hand seen again after a while is believed at once");
         }
 
+        // Who a bare hand says made it.
+        expect(std::string(pythia::HandMaker(1, "Own maker")) == "Oculus", "with the controllers as Touch, a hand in their place says the same maker");
+        expect(std::string(pythia::HandMaker(0, "Own maker")) == "Own maker" && std::string(pythia::HandMaker(-1, "Own maker")) == "Own maker",
+               "with the controllers as themselves, or nothing said, it keeps its own");
+
         // One store for each hand.
         pythia::FingersOf(0).curl[1] = 0.25f;
         pythia::FingersOf(1).curl[1] = 0.75f;
