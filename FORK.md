@@ -590,14 +590,17 @@ lists that folder and fetches from it. `src/places.{h,cpp}`, handlers in `src/nv
 - **Its parts** sit beside it, named after it: `Crypt room.card.jpg` (a small picture for the
   headset's list, part `card`), `Crypt room.depth.png` (how far away everything is, `depth`),
   `Crypt room.motion.mp4` (a looping film of what moves, `motion`) and `Crypt room.motion.json`
-  (where each part of the film belongs, `motion-map`).
+  (where each part of the film belongs, `motion-map`). Any other file called
+  `Crypt room.<part>.<ending>` is a part too, by the name `<part>` (lower-case letters, digits,
+  hyphens; endings jpg, jpeg, png, heic, heif, mp4, json, bin): the headset app's solid model
+  of a place comes that way (`scan`, `scan-picture`), and a new kind of part needs no change
+  here. A picture named after a place in this way is that place's part, not a place.
 - `GET /places` answers `{"folder":"...","places":[{"id":"Crypt room.jpg","name":"Crypt room",
   "bytes":15546699,"modified":1766690000,"card":true,"parts":{"depth":{"bytes":2738643,
-  "modified":1766690000}}}]}`, by name. (A depth picture is itself a picture, so it is also
-  listed as a place: app builds from before parts were listed find it by its name.)
-- `GET /places/file?id=Crypt%20room.jpg&part=picture` answers the file; `part=card`, `depth`,
-  `motion` or `motion-map` that part. `id` is looked up in the list and `part` in the few names
-  above; neither is joined to a path, so nothing outside the folder can be asked for
+  "modified":1766690000}}}]}`, by name.
+- `GET /places/file?id=Crypt%20room.jpg&part=picture` answers the file; `part=<name>` that
+  part. `id` is looked up in the list and `part` among the files found beside the place;
+  neither is joined to a path, so nothing outside the folder can be asked for
   (`tests/unit/test_places.cpp`).
 - **Who may ask**: a paired device with the right to list this PC's games. Nothing is sent
   anywhere unasked.
