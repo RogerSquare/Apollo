@@ -520,8 +520,8 @@ own settings are put back after every session, so nothing of ours can live there
 
 `GET /vr/hands` reads them and, for a device with the right to launch, changes what its
 arguments name: `pitch`, `yaw`, `roll` (degrees), `x`, `y`, `z` (metres), the same with `left.`
-in front, `glove` (`grip`, `fingers`, `hidden`), `grip` (`middle`, `fist`, `none`), `input`
-and `controllers` (see Controllers below), and `pause` (`1` keeps the hands' and the
+in front, `glove` (`grip`, `fingers`, `hidden`), `grip` (`middle`, `fist`, `none`), `input`,
+`controller_like` and `controllers` (see Controllers below), and `pause` (`1` keeps the hands' and the
 controllers' buttons from the game for eight seconds, `0` gives them back).
 
 ### Controllers
@@ -539,6 +539,7 @@ and guns. So which of the two a game gets is said, not seen:
   every so often while it plays. Kept for the session it was said in, not saved.
 - `controller_like` (saved): `sense` or `touch`, what games are told the controllers are. For
   a game with no bindings for PlayStation controllers. Read by the driver when SteamVR starts.
+  Settable from the web console and, on `/vr/hands`, from the headset's panel.
 
 The answer of `/vr/hands` carries `input`, `controllers` and `using` (`hands` or `controllers`),
 and the driver's file two more lines: `input_now` (`hands` or `controllers`) and

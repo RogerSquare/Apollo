@@ -330,7 +330,7 @@ TEST(VrHands, TheTextForAHeadsetReadsBackTheSame) {
   auto store = reported("playing", 418650);
   store.change_hands({{"pitch", "-2"}, {"yaw", "13.5"}, {"z", "-0.008"}}, now);
   const auto text = store.hands_text(now);
-  EXPECT_NE(text.find("like=touch\nglove=grip\ngrip=middle\ninput=auto\ncontrollers=0\nusing=hands\npitch=-2.0000\nyaw=13.5000\n"), std::string::npos);
+  EXPECT_NE(text.find("like=touch\nglove=grip\ngrip=middle\ninput=auto\ncontrollers=0\nusing=hands\ncontroller_like=sense\npitch=-2.0000\nyaw=13.5000\n"), std::string::npos);
   // The left hand's numbers are told even when they are the right's.
   EXPECT_NE(text.find("left.yaw=13.5000\n"), std::string::npos);
   EXPECT_NE(text.find("game=418650\nown=1\n"), std::string::npos);
@@ -381,6 +381,14 @@ TEST(VrControllers, AChoiceOverrulesWhatTheHeadsetHas) {
 
   EXPECT_FALSE(store.change_hands({{"input", "feet"}}, now));
   EXPECT_EQ(store.input, "controllers");
+
+  // What games are told the controllers are, from the headset's panel too: saved, and told back.
+  EXPECT_NE(store.hands_text(now).find("using=controllers\ncontroller_like=sense\n"), std::string::npos);
+  EXPECT_TRUE(store.change_hands({{"controller_like", "touch"}}, now));
+  EXPECT_FALSE(store.change_hands({{"controller_like", "wand"}}, now));
+  EXPECT_EQ(store.controller_like, "touch");
+  EXPECT_NE(store.hands_text(now).find("controller_like=touch\n"), std::string::npos);
+  EXPECT_NE(store.hands_file(now).find("controller_like=touch\n"), std::string::npos);
 }
 
 TEST(VrControllers, WhatAHeadsetHadIsForgottenWithItsSession) {
