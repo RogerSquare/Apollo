@@ -165,6 +165,23 @@ sends it at the end of the same message (a byte a controller). The log says once
 controller was found to feel and by which way ("feels a resting finger"), every half minute between
 what and what each finger was shown, and if SteamVR refuses the skeleton.
 
+What the sessions with that showed (2026-12-25, 00:58 and 01:00): the headset follows a hand only
+while it holds no controller. With a controller held there is no hand at all, from the runtime or from
+the app; the moment one was put down the hand was there, with every joint, and the driver's fingers
+followed it. CloudXR brings the thumb's and the index finger's touch; the app is given none of the
+controllers' inputs while a game is on. And a controller that has been put down is no use to a game:
+left with it, the game's hand hung where the controller lay ("all glitching and moving sporadically").
+
+So while the controllers are in play and the wearer's choice is on Automatic, **a hand that is seen
+plays as itself**, as a bare hand with all its fingers, and its controller has the hand back when it
+is picked up (`HandPlays` in `PythiaHost.h`, used in `HmdDriver`'s `UpdateHandRole`; a third of a
+second either way; with neither in sight nothing changes hands). The app says the choice is on
+Automatic with one more byte at the end of its finger message; without that word, or with
+"Controllers" chosen outright, the controller keeps the hand as before. The log says
+"a hand that lets go of its controller plays as itself", the role changes as before ("Left hand role:
+hand tracking"), and every ten seconds, for whichever of the two is the game's, how often its poses
+jumped or stopped coming, if they did.
+
 The same session showed CloudXR gives these controllers no velocity (the log's "speed is worked out
 here: CloudXR gives none"), and three readings of 12 m/s and over, which no hand does: a pose that
 jumps for one frame is no longer read as speed.

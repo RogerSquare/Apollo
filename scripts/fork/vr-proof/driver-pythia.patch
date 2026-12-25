@@ -1,5 +1,5 @@
 diff --git a/driver_cloudxr/ControllerDriver.cpp b/driver_cloudxr/ControllerDriver.cpp
-index a30f479..b901422 100644
+index a30f479..19f8762 100644
 --- a/driver_cloudxr/ControllerDriver.cpp
 +++ b/driver_cloudxr/ControllerDriver.cpp
 @@ -21,9 +21,13 @@
@@ -90,7 +90,7 @@ index a30f479..b901422 100644
                  pose.deviceIsConnected = state.interactionProfile != XR_NULL_PATH;
                  pose.result = vr::TrackingResult_Running_OutOfRange;
  
-@@ -631,6 +683,68 @@ namespace {
+@@ -631,6 +683,83 @@ namespace {
                          pose.vecAngularVelocity[2] = velocity.angularVelocity.z;
                      }
  
@@ -107,6 +107,21 @@ index a30f479..b901422 100644
 +                                         location.pose.orientation.y,
 +                                         location.pose.orientation.z,
 +                                         location.pose.orientation.w});
++
++                        // Pythia: every ten seconds, what this one's poses were like, if they were anything
++                        // but steady while it was the game's: to hold against "glitching" as the wearer saw it.
++                        if (!m_tallySince) {
++                            m_tallySince = time;
++                        } else if (time - m_tallySince > 10'000'000'000) {
++                            const pythia::Motion::Tally tally = m_motion.TakeTally();
++                            m_tallySince = time;
++                            if (!m_isYieldingToHand && (tally.jumps || tally.gaps)) {
++                                DriverLog("Pythia: %s controller's place in the last ten seconds: %d poses, jumped %d times, "
++                                          "stopped coming %d times (%d ms at the longest)",
++                                          isLeft ? "left" : "right", tally.poses, tally.jumps, tally.gaps,
++                                          (int)(tally.longestGap * 1000));
++                            }
++                        }
 +                        const bool given = (velocity.velocityFlags & XR_SPACE_VELOCITY_LINEAR_VALID_BIT) != 0;
 +                        const double givenSpeed =
 +                            given ? std::sqrt(velocity.linearVelocity.x * velocity.linearVelocity.x +
@@ -159,7 +174,7 @@ index a30f479..b901422 100644
                      DirectX::XMVECTOR position, orientation, scale;
                      DirectX::XMMatrixDecompose(&scale, &orientation, &position, m_poseOffset);
                      pose.vecDriverFromHeadTranslation[0] = DirectX::XMVectorGetX(position);
-@@ -650,10 +764,22 @@ namespace {
+@@ -650,10 +779,22 @@ namespace {
                      if (Pose::IsPoseTracked(location.locationFlags)) {
                          pose.result = vr::TrackingResult_Running_OK;
                      }
@@ -182,7 +197,7 @@ index a30f479..b901422 100644
                  pose.deviceIsConnected = pose.deviceIsConnected && !m_isYieldingToHand;
                  vr::VRServerDriverHost()->TrackedDevicePoseUpdated(m_deviceIndex, pose, sizeof(pose));
              } else {
-@@ -676,6 +802,41 @@ namespace {
+@@ -676,6 +817,41 @@ namespace {
              if (m_ready) {
                  bool thumbstickClickState = false;
  
@@ -224,7 +239,7 @@ index a30f479..b901422 100644
                  // Release all inputs while the hand has priority.
                  const auto updateButton = [&](Component index) {
                      XrActionStateGetInfo info = {XR_TYPE_ACTION_STATE_GET_INFO};
-@@ -686,7 +847,24 @@ namespace {
+@@ -686,7 +862,24 @@ namespace {
                                              "ControllerDriver_UpdateInputs_UpdateBooleanComponent",
                                              TLArg(!!state.isActive, "IsActive"),
                                              TLArg(!!state.currentState, "State"));
@@ -250,7 +265,7 @@ index a30f479..b901422 100644
                      vr::VRDriverInput()->UpdateBooleanComponent(m_components[index], value, 0.0);
                      if (index == ComponentThumbstickClick) {
                          thumbstickClickState = value;
-@@ -701,8 +879,16 @@ namespace {
+@@ -701,8 +894,16 @@ namespace {
                                              "ControllerDriver_UpdateInputs_UpdateScalarComponent",
                                              TLArg(!!state.isActive, "IsActive"),
                                              TLArg(state.currentState, "State"));
@@ -268,7 +283,7 @@ index a30f479..b901422 100644
                  };
  
                  updateAnalog(ComponentTrigger);
-@@ -742,13 +928,28 @@ namespace {
+@@ -742,13 +943,28 @@ namespace {
  
                      vr::VRDriverInput()->UpdateBooleanComponent(m_components[ComponentMenu],
                                                                  m_useSystemButton && emulatedMenuClickState &&
@@ -298,7 +313,7 @@ index a30f479..b901422 100644
              }
  
              TraceLoggingWriteStop(local, "ControllerDriver_UpdateInputsState");
-@@ -758,6 +959,212 @@ namespace {
+@@ -758,6 +974,212 @@ namespace {
              return m_deviceIndex;
          }
  
@@ -511,7 +526,7 @@ index a30f479..b901422 100644
          bool IsTracked() const override {
              return m_isTracked;
          }
-@@ -790,6 +1197,48 @@ namespace {
+@@ -790,6 +1212,49 @@ namespace {
          bool m_useSystemButton = true;
          bool m_isTracked = false;
          bool m_isYieldingToHand = false;
@@ -550,6 +565,7 @@ index a30f479..b901422 100644
 +        XrTime m_saidFingersAt = 0;
 +        // Pythia: the controller's speed, worked out from its poses, and what was last said of it.
 +        pythia::Motion m_motion;
++        XrTime m_tallySince = 0;
 +        pythia::SpeedSource m_speedSource;
 +        bool m_saidOwnSpeed = false;
 +        bool m_hasSaidSpeed = false;
@@ -561,7 +577,7 @@ index a30f479..b901422 100644
  } // namespace
  
 diff --git a/driver_cloudxr/HandDriver.cpp b/driver_cloudxr/HandDriver.cpp
-index 7d16c66..61f9dd5 100644
+index 7d16c66..b4b00eb 100644
 --- a/driver_cloudxr/HandDriver.cpp
 +++ b/driver_cloudxr/HandDriver.cpp
 @@ -21,8 +21,16 @@
@@ -686,7 +702,7 @@ index 7d16c66..61f9dd5 100644
                  }
              }
  
-@@ -420,6 +492,45 @@ namespace {
+@@ -420,6 +492,60 @@ namespace {
                          pose.vecAngularVelocity[2] = velocity.angularVelocity.z;
                      }
  
@@ -700,6 +716,21 @@ index 7d16c66..61f9dd5 100644
 +                                         location.pose.orientation.y,
 +                                         location.pose.orientation.z,
 +                                         location.pose.orientation.w});
++
++                        // Pythia: every ten seconds, what this one's poses were like, if they were anything
++                        // but steady while it was the game's: to hold against "glitching" as the wearer saw it.
++                        if (!m_tallySince) {
++                            m_tallySince = time;
++                        } else if (time - m_tallySince > 10'000'000'000) {
++                            const pythia::Motion::Tally tally = m_motion.TakeTally();
++                            m_tallySince = time;
++                            if (!m_isYieldingToController && (tally.jumps || tally.gaps)) {
++                                DriverLog("Pythia: %s hand's place in the last ten seconds: %d poses, jumped %d times, "
++                                          "stopped coming %d times (%d ms at the longest)",
++                                          isLeft ? "left" : "right", tally.poses, tally.jumps, tally.gaps,
++                                          (int)(tally.longestGap * 1000));
++                            }
++                        }
 +                        const bool given = (velocity.velocityFlags & XR_SPACE_VELOCITY_LINEAR_VALID_BIT) != 0;
 +                        const double givenSpeed =
 +                            given ? std::sqrt(velocity.linearVelocity.x * velocity.linearVelocity.x +
@@ -732,7 +763,7 @@ index 7d16c66..61f9dd5 100644
                      DirectX::XMVECTOR position, orientation, scale;
                      DirectX::XMMatrixDecompose(&scale, &orientation, &position, m_poseOffset);
                      pose.vecDriverFromHeadTranslation[0] = DirectX::XMVectorGetX(position);
-@@ -440,10 +551,83 @@ namespace {
+@@ -440,10 +566,85 @@ namespace {
                          pose.result = vr::TrackingResult_Running_OK;
                      }
                  }
@@ -744,7 +775,9 @@ index 7d16c66..61f9dd5 100644
 +                // The same while Pythia Host says the game gets the hands, whatever the setting.
 +                const bool handSeen = pose.poseIsValid;
 +                static const bool k_handsOnly = vr::VRSettings()->GetBool("driver_cloudxr", "hands_only");
-+                if (pythia::HandsOnly(k_handsOnly) && !m_isYieldingToController) {
++                // And the same for a hand that plays in place of the controller it let go of.
++                if ((pythia::HandsOnly(k_handsOnly) || pythia::Now().input == pythia::Input::Controllers) &&
++                    !m_isYieldingToController) {
 +                    if (handSeen) {
 +                        if (m_lostSince && time - m_lostSince > 300'000'000) {
 +                            DriverLog("Pythia: %s hand seen again after %lld ms",
@@ -817,7 +850,7 @@ index 7d16c66..61f9dd5 100644
                      using namespace DirectX;
  
                      vr::VRBoneTransform_t transforms[BoneCount]{};
-@@ -561,6 +745,129 @@ namespace {
+@@ -561,6 +762,129 @@ namespace {
                          StorePose(transforms[i], openvrPose);
                      }
  
@@ -947,7 +980,7 @@ index 7d16c66..61f9dd5 100644
                      vr::VRDriverInput()->UpdateSkeletonComponent(m_components[ComponentSkeleton],
                                                                   vr::VRSkeletalMotionRange_WithController,
                                                                   transforms,
-@@ -582,11 +889,18 @@ namespace {
+@@ -582,11 +906,18 @@ namespace {
                      }
  
                      XrHandJointLocationEXT otherJoints[XR_HAND_JOINT_COUNT_EXT] = {};
@@ -968,7 +1001,7 @@ index 7d16c66..61f9dd5 100644
                      }
                      ProcessHandGestures(time, joints, otherJoints, runtimePinch);
                  }
-@@ -605,10 +919,50 @@ namespace {
+@@ -605,10 +936,50 @@ namespace {
                                     TLArg(isLeft ? "Left" : "Right", "Role"),
                                     TLArg(time, "Time"));
  
@@ -1020,7 +1053,7 @@ index 7d16c66..61f9dd5 100644
                  if (isLeft) {
                      vr::VRDriverInput()->UpdateBooleanComponent(m_components[ComponentMenu], false, 0.0);
                  }
-@@ -638,7 +992,23 @@ namespace {
+@@ -638,7 +1009,23 @@ namespace {
                      // Fallback to gesture detection based on hand joints poses.
                      vr::VRDriverInput()->UpdateScalarComponent(m_components[ComponentIndexPinch], m_indexPinch, 0.0);
                  }
@@ -1045,7 +1078,7 @@ index 7d16c66..61f9dd5 100644
                  if (isLeft) {
                      vr::VRDriverInput()->UpdateBooleanComponent(m_components[ComponentMenu], m_indexPalmTouch, 0.0);
                  }
-@@ -706,6 +1076,203 @@ namespace {
+@@ -706,6 +1093,203 @@ namespace {
                  m_indexPinch = std::max(pinch, m_indexPinch - maxDrop);
              }
  
@@ -1249,7 +1282,7 @@ index 7d16c66..61f9dd5 100644
              if (isLeft && m_useMenuGesture) {
                  // Tap the palm of one hand with the index of the other hand.
                  static constexpr float k_PressThreshold = 0.75f;           // About 1.25cm.
-@@ -759,6 +1326,14 @@ namespace {
+@@ -759,6 +1343,14 @@ namespace {
  
          void ResetHandGestures() {
              m_indexPinch = 0.f;
@@ -1264,7 +1297,7 @@ index 7d16c66..61f9dd5 100644
              m_indexPalmTouch = false;
              m_isPalmTapLatched = false;
              m_palmTouchStartTime = 0;
-@@ -797,7 +1372,327 @@ namespace {
+@@ -797,7 +1389,328 @@ namespace {
          bool m_isActive = false;
          bool m_isYieldingToController = false;
  
@@ -1552,6 +1585,7 @@ index 7d16c66..61f9dd5 100644
 +        DirectX::XMMATRIX m_poseBase = DirectX::XMMatrixIdentity();
 +        // Pythia: the wrist's speed, worked out from its poses, and what was last said of it.
 +        pythia::Motion m_motion;
++        XrTime m_tallySince = 0;
 +        pythia::SpeedSource m_speedSource;
 +        bool m_saidOwnSpeed = false;
 +        bool m_hasSaidSpeed = false;
@@ -1593,7 +1627,7 @@ index 7d16c66..61f9dd5 100644
  } // namespace
  
 diff --git a/driver_cloudxr/HmdDriver.cpp b/driver_cloudxr/HmdDriver.cpp
-index 1748129..654977c 100644
+index 1748129..e453434 100644
 --- a/driver_cloudxr/HmdDriver.cpp
 +++ b/driver_cloudxr/HmdDriver.cpp
 @@ -25,6 +25,7 @@
@@ -1736,7 +1770,7 @@ index 1748129..654977c 100644
          void UpdateHandRole(uint32_t side, XrTime time) {
              const bool isHandActive = m_handDriver[side]->IsActive();
              const bool isControllerTracked = m_controllerDriver[side]->IsTracked();
-@@ -1563,9 +1665,37 @@ namespace {
+@@ -1563,15 +1665,58 @@ namespace {
              // With XR_EXT_hand_tracking_data_source, the hand is only active when the hand is actually tracked (not
              // holding a controller), so it has priority. Otherwise, the runtime may derive the hand from the controller
              // being held, so the controller has priority.
@@ -1766,9 +1800,22 @@ index 1748129..654977c 100644
 +                                                             : "what this driver's own settings say");
 +            }
 +            const bool handsOnly = says == pythia::Input::NotSaid ? k_handsOnly : says == pythia::Input::Hands;
++            // Pythia: and with the controllers in play and the wearer's choice left on Automatic (the
++            // headset's app says so over its line), a hand that is seen plays as itself: it has let go of
++            // its controller, for the headset follows no hand that holds one. The controller has the hand
++            // back when it is picked up (PythiaHost.h, HandPlays).
++            const pythia::Fingers& seen = pythia::FingersOf((int)side);
++            const bool isHandSeen = isHandActive && seen.seen && time - seen.time < 150'000'000;
++            const bool freeHandsPlay = pythia::FreeHandsPlay(time);
++            if (freeHandsPlay != m_saidFreeHandsPlay) {
++                m_saidFreeHandsPlay = freeHandsPlay;
++                DriverLog("Pythia: a hand that lets go of its controller %s",
++                          freeHandsPlay ? "plays as itself (the headset's app says the choice is on Automatic)"
++                                        : "is left to the controller");
++            }
 +            const bool wantsHand =
 +                says == pythia::Input::Controllers
-+                    ? false
++                    ? pythia::HandPlays(freeHandsPlay, isHandSeen, isControllerTracked, m_isHandInControl[side])
 +                    : handsOnly ? true
 +                                : (k_preferHands ||
 +                                   m_extensions.IsEnabled(XR_EXT_HAND_TRACKING_DATA_SOURCE_EXTENSION_NAME))
@@ -1777,7 +1824,16 @@ index 1748129..654977c 100644
              if (wantsHand == m_isHandInControl[side]) {
                  m_handRoleChangeTime[side] = 0;
                  return;
-@@ -2105,6 +2235,17 @@ namespace {
+             }
+ 
+-            static constexpr XrDuration k_HandRoleChangeDelay = 500'000'000;
++            // Pythia: a third of a second between a controller and the hand that let go of it, half a
++            // second otherwise.
++            const XrDuration k_HandRoleChangeDelay = says == pythia::Input::Controllers ? 300'000'000 : 500'000'000;
+             if (!m_handRoleChangeTime[side]) {
+                 m_handRoleChangeTime[side] = time;
+             }
+@@ -2105,6 +2250,17 @@ namespace {
          float m_refreshRate = 0;
          PFN_xrEnumerateDisplayRefreshRatesFB m_xrEnumerateDisplayRefreshRatesFB = nullptr;
          PFN_xrGetDisplayRefreshRateFB m_xrGetDisplayRefreshRateFB = nullptr;
@@ -1795,21 +1851,22 @@ index 1748129..654977c 100644
          PFN_xrRequestDisplayRefreshRateFB m_xrRequestDisplayRefreshRateFB = nullptr;
          std::vector<float> m_availableRefreshRates;
          float m_requestedRefreshRate = 0;
-@@ -2134,6 +2275,8 @@ namespace {
+@@ -2134,6 +2290,9 @@ namespace {
          std::unique_ptr<IControllerDriver> m_controllerDriver[2];
          std::unique_ptr<IHandDriver> m_handDriver[2];
          bool m_isHandInControl[2] = {};
 +        // Pythia: what Pythia Host last said the game gets, for saying it in the log once.
 +        pythia::Input m_inputSaid = pythia::Input::NotSaid;
++        bool m_saidFreeHandsPlay = false;
          XrTime m_handRoleChangeTime[2] = {};
  
          XrFrameState m_frameState = {XR_TYPE_FRAME_STATE};
 diff --git a/driver_cloudxr/PythiaHost.h b/driver_cloudxr/PythiaHost.h
 new file mode 100644
-index 0000000..6ae75e6
+index 0000000..9dc1c5c
 --- /dev/null
 +++ b/driver_cloudxr/PythiaHost.h
-@@ -0,0 +1,439 @@
+@@ -0,0 +1,500 @@
 +// Pythia: what Pythia Host tells this driver, for the parts of it that are not a hand.
 +//
 +// Pythia Host keeps a small text file of name=value lines for the driver while a game runs. Its place is
@@ -1952,11 +2009,32 @@ index 0000000..6ae75e6
 +        // False until two poses close together have been seen.
 +        bool valid = false;
 +
++        // What the poses were like, for the log: how many came, how often one jumped from the last, how
++        // often they stopped coming and for how long at the longest (seconds). Counted until taken.
++        struct Tally {
++            int poses = 0;
++            int jumps = 0;
++            int gaps = 0;
++            double longestGap = 0;
++        };
++        Tally TakeTally() {
++            const Tally taken = m_tally;
++            m_tally = {};
++            return taken;
++        }
++
 +        // A pose at `time`, in nanoseconds.
 +        void Update(long long time, const Vec& position, const Quat& orientation) {
 +            const double elapsed = m_hasLast ? (time - m_lastTime) / 1e9 : 0;
 +            if (m_hasLast && elapsed <= 0) {
 +                return; // The same moment again, or an earlier one: nothing new to go by.
++            }
++            m_tally.poses++;
++            if (m_hasLast && elapsed > k_Gap) {
++                m_tally.gaps++;
++                m_tally.longestGap = elapsed > m_tally.longestGap ? elapsed : m_tally.longestGap;
++            } else if (m_hasLast && valid && !m_skipped && Jumped(position, orientation, elapsed)) {
++                m_tally.jumps++;
 +            }
 +            if (!m_hasLast || elapsed > k_Gap) {
 +                // The first pose, or the first after it was lost: no speed can be read from one pose.
@@ -2029,6 +2107,7 @@ index 0000000..6ae75e6
 +        }
 +
 +        bool m_skipped = false;
++        Tally m_tally;
 +        // Poses further apart than this (seconds) are not one movement.
 +        static constexpr double k_Gap = 0.1;
 +        // Over how long (seconds) the speed is evened out: about two frames at 90 a second. A flick of the
@@ -2094,8 +2173,9 @@ index 0000000..6ae75e6
 +
 +    // What a controller feels of the fingers resting on it, as the headset's own app reads it off the
 +    // controller. The headset's controllers feel the thumb on the stick and buttons, the index finger on the
-+    // trigger and the middle finger on the grip without any of them being pressed; the stream brings the
-+    // PC presses, and is not known to bring this.
++    // trigger and the middle finger on the grip without any of them being pressed. The stream brings the
++    // PC the thumb's and the index finger's touch (seen 2026-12-25); the app, for its part, is given none
++    // of a controller's inputs while a game is on, so in practice nothing arrives by this way.
 +    struct HeadsetTouch {
 +        bool read = false; // the headset's app is reading this controller
 +        bool thumb = false;
@@ -2108,6 +2188,38 @@ index 0000000..6ae75e6
 +        return both[side & 1];
 +    }
 +
++    // Whether a hand that is seen plays as itself while the controllers are in play: so the headset's app
++    // says while the wearer's choice of hands or controllers is left on Automatic.
++    //
++    // The headset follows a hand only while it holds no controller (the owner's sessions of 2026-12-25:
++    // no hand at all with a controller held, the hand at once when it was put down). So a hand that is
++    // seen has let go of its controller, and the controller it let go of is no use to a game: left with
++    // it, the game's hand hung where the controller lay and jumped about ("all glitching and moving
++    // sporadically").
++    struct HeadsetChoice {
++        bool freeHandsPlay = false;
++        long long time = 0;
++    };
++    inline HeadsetChoice& ChoiceFromHeadset() {
++        static HeadsetChoice choice;
++        return choice;
++    }
++    // The same, while it has been said within the last two seconds.
++    inline bool FreeHandsPlay(long long time) {
++        const HeadsetChoice& choice = ChoiceFromHeadset();
++        return choice.freeHandsPlay && choice.time && time - choice.time < 2'000'000'000;
++    }
++
++    // Which of a hand and its controller a game gets while the controllers are in play. A hand that is
++    // seen plays; with no hand seen, a controller that is tracked does; with neither, whichever had it
++    // goes on having it, so that nothing changes hands for a hand held out of sight a moment.
++    inline bool HandPlays(bool freeHandsPlay, bool handSeen, bool controllerTracked, bool handPlaysNow) {
++        if (!freeHandsPlay) {
++            return false;
++        }
++        return handSeen ? true : controllerTracked ? false : handPlaysNow;
++    }
++
 +    // The channel the driver opens for the headset's app, by the name both use for it. Sixteen bytes that
 +    // read the same whichever way round a GUID's first three parts are written.
 +    static constexpr uint8_t k_HeadsetChannel[16] = {0x50, 0x50, 0x50, 0x50, 0x59, 0x59, 0x54, 0x54,
@@ -2117,8 +2229,9 @@ index 0000000..6ae75e6
 +    // the left, bit 1 the right), then five bytes a hand, left hand first: thumb, index, middle, ring,
 +    // little, from 0 held straight to 255 closed. A longer message goes on with a byte a controller,
 +    // left first, for what the controller feels: bit 7 that it is read at all, bit 0 the thumb on the stick
-+    // or a button, bit 1 the index finger on the trigger, bit 2 the middle finger on the grip. False for
-+    // anything else.
++    // or a button, bit 1 the index finger on the trigger, bit 2 the middle finger on the grip. A longer one
++    // still goes on with a byte of what the wearer chose: bit 0 that a hand which is seen plays as itself.
++    // False for anything else.
 +    inline bool ReadFingerMessage(const uint8_t* data, size_t size, long long time) {
 +        if (!data || size < 14 || data[0] != 'P' || data[1] != 'F' || data[2] != 1) {
 +            return false;
@@ -2145,6 +2258,11 @@ index 0000000..6ae75e6
 +                    touch.time = time;
 +                }
 +            }
++        }
++        if (size >= 17) {
++            HeadsetChoice& choice = ChoiceFromHeadset();
++            choice.freeHandsPlay = (data[16] & 1) != 0;
++            choice.time = time;
 +        }
 +        return true;
 +    }
