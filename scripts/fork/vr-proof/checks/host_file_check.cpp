@@ -290,6 +290,11 @@ int main() {
         expect(pythia::HandPlays(true, false, false, true) && !pythia::HandPlays(true, false, false, false),
                "with neither in sight nothing changes hands");
 
+        // The press of a trigger, made from how far it is pulled.
+        expect(!pythia::Pressed(0.5f, false) && pythia::Pressed(0.75f, false) && pythia::Pressed(1.f, false),
+               "a trigger is pressed from three quarters of the way");
+        expect(pythia::Pressed(0.65f, true) && !pythia::Pressed(0.59f, true), "and stays pressed until it is let go below six tenths");
+
         // One store for each hand.
         pythia::FingersOf(0).curl[1] = 0.25f;
         pythia::FingersOf(1).curl[1] = 0.75f;

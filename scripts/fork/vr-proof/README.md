@@ -182,6 +182,18 @@ Automatic with one more byte at the end of its finger message; without that word
 hand tracking"), and every ten seconds, for whichever of the two is the game's, how often its poses
 jumped or stopped coming, if they did.
 
+A game may bind the press of a trigger and not its pull: DeoVR binds the right trigger's "click" to
+choose what is pointed at (its left one goes by the pull). The stream brings the pull; the press was
+a boolean action bound to the same pull and left to the runtime to convert, and nothing recorded
+whether it did. The driver now makes the press of the trigger and of the grip itself as well, from
+three quarters of the pull, and lets go below six tenths (`Pressed` in `PythiaHost.h`). Every half
+minute a controller was used the log says what was used, and for trigger and grip whether CloudXR's
+own press arrived: "left controller in the last half minute: trigger pulled to 1.00 (CloudXR's own
+press: never), grip to 0.00 ..., stick moved, lower button". Not there at all: the Create and Options
+buttons. The driver feeds nothing to `/input/create` and `/input/options`, because the Touch profile
+it reads has only a menu button on the left and CloudXR has not been seen to send that either (the
+log's "menu button" will say if it ever does); a game's "menu" bound there stays unpressed.
+
 The same session showed CloudXR gives these controllers no velocity (the log's "speed is worked out
 here: CloudXR gives none"), and three readings of 12 m/s and over, which no hand does: a pose that
 jumps for one frame is no longer read as speed.
