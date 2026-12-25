@@ -194,6 +194,21 @@ buttons. The driver feeds nothing to `/input/create` and `/input/options`, becau
 it reads has only a menu button on the left and CloudXR has not been seen to send that either (the
 log's "menu button" will say if it ever does); a game's "menu" bound there stays unpressed.
 
+What DeoVR was actually doing came out of its own log (`%USERPROFILE%\AppData\LocalLow\Deo VR\Deo VR\
+Player.log`): it decides by the headset's name whether there are controllers at all, looking for
+"oculus", "rift", "quest", "vive", "cosmos", "mixed" or "index" in it, and for anything else says "No
+controller support on this platform" and shows a dot fixed to the head. The headset's name was the
+runtime's, "NVIDIA CloudXR Runtime (based on Monado)". So **while games are told the controllers are
+Oculus Touch, they are told the headset is an Oculus Quest2** (`HeadsetName` in `PythiaHost.h`; the log
+says "headset presented to games as ..."). With the controllers as themselves the headset keeps its own
+name, which leaves the wearer a way back in the panel's "Games see". Only the model's name changes: the
+tracking system's and the maker's stay, since SteamVR keeps things by those.
+
+And a bare hand that plays as a Touch controller had no press either: `/input/index_pinch` and
+`/input/grip` were pulls only, and SteamVR threw out a binding of their "click" ("Invalid input type
+button::click"). The hand's profile and driver now have a press for both, made from how far each is
+closed.
+
 The same session showed CloudXR gives these controllers no velocity (the log's "speed is worked out
 here: CloudXR gives none"), and three readings of 12 m/s and over, which no hand does: a pose that
 jumps for one frame is no longer read as speed.

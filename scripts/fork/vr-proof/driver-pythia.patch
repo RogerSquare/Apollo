@@ -647,7 +647,7 @@ index a30f479..ce321f0 100644
  } // namespace
  
 diff --git a/driver_cloudxr/HandDriver.cpp b/driver_cloudxr/HandDriver.cpp
-index 7d16c66..b4b00eb 100644
+index 7d16c66..677b63f 100644
 --- a/driver_cloudxr/HandDriver.cpp
 +++ b/driver_cloudxr/HandDriver.cpp
 @@ -21,8 +21,16 @@
@@ -667,7 +667,7 @@ index 7d16c66..b4b00eb 100644
  #include "Tracing.h"
  #include "Utilities.h"
  
-@@ -72,6 +80,15 @@ namespace {
+@@ -72,6 +80,18 @@ namespace {
          ComponentIndexPinch,
          ComponentGrip,
          ComponentMenu,
@@ -680,10 +680,13 @@ index 7d16c66..b4b00eb 100644
 +        ComponentStickY,
 +        ComponentStickClick,
 +        ComponentStickTouch,
++        // Pythia: the press of the pinch and of the grip, for a game that binds the press and not the pull.
++        ComponentIndexPinchClick,
++        ComponentGripClick,
  
          ComponentCount,
      };
-@@ -122,8 +139,18 @@ namespace {
+@@ -122,8 +142,18 @@ namespace {
              vr::VRProperties()->SetStringProperty(container, vr::Prop_TrackingSystemName_String, "vrlink");
  
              vr::VRProperties()->SetStringProperty(container, vr::Prop_ManufacturerName_String, "Hand Tracking");
@@ -704,7 +707,7 @@ index 7d16c66..b4b00eb 100644
              vr::VRProperties()->SetStringProperty(container,
                                                    vr::Prop_ModelNumber_String,
                                                    isLeft ? "VRLink Hand Tracker (Left Hand)"
-@@ -131,7 +158,9 @@ namespace {
+@@ -131,7 +161,9 @@ namespace {
              vr::VRProperties()->SetStringProperty(container, vr::Prop_SerialNumber_String, GetSerialNumber());
              vr::VRProperties()->SetStringProperty(container,
                                                    vr::Prop_InputProfilePath_String,
@@ -715,7 +718,7 @@ index 7d16c66..b4b00eb 100644
              vr::VRProperties()->SetBoolProperty(container, vr::Prop_DeviceHasNoIMU_Bool, true);
  
              vr::VRProperties()->SetStringProperty(
-@@ -169,6 +198,39 @@ namespace {
+@@ -169,6 +201,46 @@ namespace {
                  vr::VRDriverInput()->CreateBooleanComponent(
                      container, "/input/system/click", &m_components[ComponentMenu]);
              }
@@ -751,11 +754,18 @@ index 7d16c66..b4b00eb 100644
 +                    container, "/input/thumbstick/click", &m_components[ComponentStickClick]);
 +                vr::VRDriverInput()->CreateBooleanComponent(
 +                    container, "/input/thumbstick/touch", &m_components[ComponentStickTouch]);
++                // Pythia: a game told the hand is a Touch controller may bind the trigger's or the grip's
++                // "click" (DeoVR does, to choose what is pointed at). The profile had only the pull, and
++                // SteamVR threw such a binding out ("Invalid input type button::click").
++                vr::VRDriverInput()->CreateBooleanComponent(
++                    container, "/input/index_pinch/click", &m_components[ComponentIndexPinchClick]);
++                vr::VRDriverInput()->CreateBooleanComponent(
++                    container, "/input/grip/click", &m_components[ComponentGripClick]);
 +            }
  
              // Initialize the OpenXR hand joints tracker.
              {
-@@ -191,6 +253,16 @@ namespace {
+@@ -191,6 +263,16 @@ namespace {
                      createInfo.hand = XR_HAND_RIGHT_EXT;
                      CHECK_XRCMD(xrCreateHandTrackerEXT(
                          m_session.Get(), &createInfo, m_otherHandTracker.Put(xrDestroyHandTrackerEXT)));
@@ -772,7 +782,7 @@ index 7d16c66..b4b00eb 100644
                  }
              }
  
-@@ -420,6 +492,60 @@ namespace {
+@@ -420,6 +502,60 @@ namespace {
                          pose.vecAngularVelocity[2] = velocity.angularVelocity.z;
                      }
  
@@ -833,7 +843,7 @@ index 7d16c66..b4b00eb 100644
                      DirectX::XMVECTOR position, orientation, scale;
                      DirectX::XMMatrixDecompose(&scale, &orientation, &position, m_poseOffset);
                      pose.vecDriverFromHeadTranslation[0] = DirectX::XMVectorGetX(position);
-@@ -440,10 +566,85 @@ namespace {
+@@ -440,10 +576,85 @@ namespace {
                          pose.result = vr::TrackingResult_Running_OK;
                      }
                  }
@@ -920,7 +930,7 @@ index 7d16c66..b4b00eb 100644
                      using namespace DirectX;
  
                      vr::VRBoneTransform_t transforms[BoneCount]{};
-@@ -561,6 +762,129 @@ namespace {
+@@ -561,6 +772,129 @@ namespace {
                          StorePose(transforms[i], openvrPose);
                      }
  
@@ -1050,7 +1060,7 @@ index 7d16c66..b4b00eb 100644
                      vr::VRDriverInput()->UpdateSkeletonComponent(m_components[ComponentSkeleton],
                                                                   vr::VRSkeletalMotionRange_WithController,
                                                                   transforms,
-@@ -582,11 +906,18 @@ namespace {
+@@ -582,11 +916,18 @@ namespace {
                      }
  
                      XrHandJointLocationEXT otherJoints[XR_HAND_JOINT_COUNT_EXT] = {};
@@ -1071,7 +1081,7 @@ index 7d16c66..b4b00eb 100644
                      }
                      ProcessHandGestures(time, joints, otherJoints, runtimePinch);
                  }
-@@ -605,10 +936,50 @@ namespace {
+@@ -605,14 +946,58 @@ namespace {
                                     TLArg(isLeft ? "Left" : "Right", "Role"),
                                     TLArg(time, "Time"));
  
@@ -1119,20 +1129,51 @@ index 7d16c66..b4b00eb 100644
 +                    vr::VRDriverInput()->UpdateScalarComponent(m_components[ComponentStickY], 0.f, 0.0);
 +                    vr::VRDriverInput()->UpdateBooleanComponent(m_components[ComponentStickClick], false, 0.0);
 +                    vr::VRDriverInput()->UpdateBooleanComponent(m_components[ComponentStickTouch], false, 0.0);
++                    vr::VRDriverInput()->UpdateBooleanComponent(m_components[ComponentIndexPinchClick], false, 0.0);
++                    vr::VRDriverInput()->UpdateBooleanComponent(m_components[ComponentGripClick], false, 0.0);
++                    m_pinchPressed = m_gripPressed = false;
 +                }
                  if (isLeft) {
                      vr::VRDriverInput()->UpdateBooleanComponent(m_components[ComponentMenu], false, 0.0);
                  }
-@@ -638,7 +1009,23 @@ namespace {
+             } else if (m_ready) {
++                float given = 0.f;
+                 const auto updateAnalog = [&](Component index) {
+                     if (m_actions[index].Get() == XR_NULL_HANDLE) {
+                         return false;
+@@ -631,14 +1016,45 @@ namespace {
+                     }
+ 
+                     vr ::VRDriverInput()->UpdateScalarComponent(m_components[index], state.currentState, 0.0);
++                    given = state.currentState;
+                     return true;
+                 };
+ 
+-                if (!updateAnalog(ComponentIndexPinch)) {
++                float pinch = m_indexPinch;
++                if (updateAnalog(ComponentIndexPinch)) {
++                    pinch = given;
++                } else {
                      // Fallback to gesture detection based on hand joints poses.
                      vr::VRDriverInput()->UpdateScalarComponent(m_components[ComponentIndexPinch], m_indexPinch, 0.0);
                  }
 -                updateAnalog(ComponentGrip);
-+                if (!updateAnalog(ComponentGrip) && m_gripGesture != 0) {
++                float grip = 0.f;
++                if (updateAnalog(ComponentGrip)) {
++                    grip = given;
++                } else if (m_gripGesture != 0) {
 +                    // Pythia: nothing says how hard a bare hand grasps, so a gesture stands in for the grip
 +                    // ("hand_grip_gesture"): 1 the middle finger against the thumb, 2 a closed fist.
-+                    vr::VRDriverInput()->UpdateScalarComponent(
-+                        m_components[ComponentGrip], m_gripGesture == 2 ? m_fist : m_middlePinch, 0.0);
++                    grip = m_gripGesture == 2 ? m_fist : m_middlePinch;
++                    vr::VRDriverInput()->UpdateScalarComponent(m_components[ComponentGrip], grip, 0.0);
++                }
++                // Pythia: the press of each, made from how far it is closed (PythiaHost.h, Pressed).
++                if (m_ownProfile) {
++                    m_pinchPressed = pythia::Pressed(pinch, m_pinchPressed);
++                    m_gripPressed = pythia::Pressed(grip, m_gripPressed);
++                    vr::VRDriverInput()->UpdateBooleanComponent(
++                        m_components[ComponentIndexPinchClick], m_pinchPressed, 0.0);
++                    vr::VRDriverInput()->UpdateBooleanComponent(m_components[ComponentGripClick], m_gripPressed, 0.0);
 +                }
 +                vr::VRDriverInput()->UpdateScalarComponent(m_components[ComponentMiddlePinch], m_middlePinch, 0.0);
 +                vr::VRDriverInput()->UpdateScalarComponent(m_components[ComponentRingPinch], m_ringPinch, 0.0);
@@ -1148,7 +1189,7 @@ index 7d16c66..b4b00eb 100644
                  if (isLeft) {
                      vr::VRDriverInput()->UpdateBooleanComponent(m_components[ComponentMenu], m_indexPalmTouch, 0.0);
                  }
-@@ -706,6 +1093,203 @@ namespace {
+@@ -706,6 +1122,203 @@ namespace {
                  m_indexPinch = std::max(pinch, m_indexPinch - maxDrop);
              }
  
@@ -1352,7 +1393,7 @@ index 7d16c66..b4b00eb 100644
              if (isLeft && m_useMenuGesture) {
                  // Tap the palm of one hand with the index of the other hand.
                  static constexpr float k_PressThreshold = 0.75f;           // About 1.25cm.
-@@ -759,6 +1343,14 @@ namespace {
+@@ -759,6 +1372,14 @@ namespace {
  
          void ResetHandGestures() {
              m_indexPinch = 0.f;
@@ -1367,7 +1408,7 @@ index 7d16c66..b4b00eb 100644
              m_indexPalmTouch = false;
              m_isPalmTapLatched = false;
              m_palmTouchStartTime = 0;
-@@ -797,7 +1389,328 @@ namespace {
+@@ -797,7 +1418,330 @@ namespace {
          bool m_isActive = false;
          bool m_isYieldingToController = false;
  
@@ -1656,6 +1697,8 @@ index 7d16c66..b4b00eb 100644
 +        // Pythia: the wrist's speed, worked out from its poses, and what was last said of it.
 +        pythia::Motion m_motion;
 +        XrTime m_tallySince = 0;
++        bool m_pinchPressed = false;
++        bool m_gripPressed = false;
 +        pythia::SpeedSource m_speedSource;
 +        bool m_saidOwnSpeed = false;
 +        bool m_hasSaidSpeed = false;
@@ -1697,7 +1740,7 @@ index 7d16c66..b4b00eb 100644
  } // namespace
  
 diff --git a/driver_cloudxr/HmdDriver.cpp b/driver_cloudxr/HmdDriver.cpp
-index 1748129..e453434 100644
+index 1748129..03717fc 100644
 --- a/driver_cloudxr/HmdDriver.cpp
 +++ b/driver_cloudxr/HmdDriver.cpp
 @@ -25,6 +25,7 @@
@@ -1733,7 +1776,22 @@ index 1748129..e453434 100644
              TraceLoggingWriteStop(local, "HmdDriver_Ctor");
          }
  
-@@ -1136,6 +1155,9 @@ namespace {
+@@ -256,8 +275,12 @@ namespace {
+                 vr::VRProperties()->TrackedDeviceToPropertyContainer(m_deviceIndex);
+ 
+             vr::VRProperties()->SetStringProperty(container, vr::Prop_TrackingSystemName_String, "CloudXR");
+-            vr::VRProperties()->SetStringProperty(
+-                container, vr::Prop_ModelNumber_String, m_system.Properties.systemName);
++            // Pythia: the name follows what games are told the controllers are (PythiaHost.h, HeadsetName).
++            {
++                const char* name = pythia::HeadsetName(pythia::Now().controllerLike, m_system.Properties.systemName);
++                DriverLog("Pythia: headset presented to games as %s", name);
++                vr::VRProperties()->SetStringProperty(container, vr::Prop_ModelNumber_String, name);
++            }
+             vr::VRProperties()->SetStringProperty(container, vr::Prop_ManufacturerName_String, "CloudXR");
+             vr::VRProperties()->SetStringProperty(container, vr::Prop_SerialNumber_String, GetSerialNumber());
+ 
+@@ -1136,6 +1159,9 @@ namespace {
                  syncInfo.countActiveActionSets = 1;
                  CHECK_XRCMD(xrSyncActions(m_session.Get(), &syncInfo));
  
@@ -1743,7 +1801,7 @@ index 1748129..e453434 100644
                  for (uint32_t side = 0; side < 2; side++) {
                      m_controllerDriver[side]->UpdateInputsState(m_frameState.predictedDisplayTime);
                      if (m_handDriver[side]) {
-@@ -1353,8 +1375,18 @@ namespace {
+@@ -1353,8 +1379,18 @@ namespace {
  
              vr::VRDriverInput()->UpdateBooleanComponent(m_components[ComponentPresence], m_frameState.shouldRender, 0);
  
@@ -1763,7 +1821,7 @@ index 1748129..e453434 100644
                  float refreshRate = 1e9f / m_frameState.predictedDisplayPeriod;
                  TraceLoggingWriteTagged(
                      local, "HmdDriver_UpdateHeadProperties", TLArg(refreshRate, "PredictedRefreshRate"));
-@@ -1556,6 +1588,76 @@ namespace {
+@@ -1556,6 +1592,76 @@ namespace {
                  m_deviceIndex, vr::VREvent_DriverRequestedQuit, (vr::VREvent_Data_t&)event, 0);
          }
  
@@ -1840,7 +1898,7 @@ index 1748129..e453434 100644
          void UpdateHandRole(uint32_t side, XrTime time) {
              const bool isHandActive = m_handDriver[side]->IsActive();
              const bool isControllerTracked = m_controllerDriver[side]->IsTracked();
-@@ -1563,15 +1665,58 @@ namespace {
+@@ -1563,15 +1669,58 @@ namespace {
              // With XR_EXT_hand_tracking_data_source, the hand is only active when the hand is actually tracked (not
              // holding a controller), so it has priority. Otherwise, the runtime may derive the hand from the controller
              // being held, so the controller has priority.
@@ -1903,7 +1961,7 @@ index 1748129..e453434 100644
              if (!m_handRoleChangeTime[side]) {
                  m_handRoleChangeTime[side] = time;
              }
-@@ -2105,6 +2250,17 @@ namespace {
+@@ -2105,6 +2254,17 @@ namespace {
          float m_refreshRate = 0;
          PFN_xrEnumerateDisplayRefreshRatesFB m_xrEnumerateDisplayRefreshRatesFB = nullptr;
          PFN_xrGetDisplayRefreshRateFB m_xrGetDisplayRefreshRateFB = nullptr;
@@ -1921,7 +1979,7 @@ index 1748129..e453434 100644
          PFN_xrRequestDisplayRefreshRateFB m_xrRequestDisplayRefreshRateFB = nullptr;
          std::vector<float> m_availableRefreshRates;
          float m_requestedRefreshRate = 0;
-@@ -2134,6 +2290,9 @@ namespace {
+@@ -2134,6 +2294,9 @@ namespace {
          std::unique_ptr<IControllerDriver> m_controllerDriver[2];
          std::unique_ptr<IHandDriver> m_handDriver[2];
          bool m_isHandInControl[2] = {};
@@ -1933,10 +1991,10 @@ index 1748129..e453434 100644
          XrFrameState m_frameState = {XR_TYPE_FRAME_STATE};
 diff --git a/driver_cloudxr/PythiaHost.h b/driver_cloudxr/PythiaHost.h
 new file mode 100644
-index 0000000..1311b94
+index 0000000..85027d5
 --- /dev/null
 +++ b/driver_cloudxr/PythiaHost.h
-@@ -0,0 +1,511 @@
+@@ -0,0 +1,524 @@
 +// Pythia: what Pythia Host tells this driver, for the parts of it that are not a hand.
 +//
 +// Pythia Host keeps a small text file of name=value lines for the driver while a game runs. Its place is
@@ -2358,6 +2416,19 @@ index 0000000..1311b94
 +        }
 +        const double closed = (1.05 - tipToIndexKnuckle / palmWidth) / 0.5;
 +        return (float)(closed < 0 ? 0 : closed > 1 ? 1 : closed);
++    }
++
++    // What the headset says it is, to a game that asks for its name.
++    //
++    // Some programs decide by the headset's name whether there are controllers at all. DeoVR does: it
++    // looks for "oculus", "rift", "quest", "vive", "cosmos", "mixed" or "index" in the name, and on any
++    // other headset says "No controller support on this platform" and gives a dot fixed to the head
++    // (its own log, the owner's tries of 2026-12-25: "No VrPlatform defined for 'nvidia cloudxr runtime
++    // (based on monado)'"). So while games are told the controllers are Oculus Touch, they are told the
++    // headset is the one those belong to. With the controllers as themselves the headset keeps its own
++    // name, `own`.
++    inline const char* HeadsetName(int controllerLike, const char* own) {
++        return controllerLike == 1 ? "Oculus Quest2" : own;
 +    }
 +
 +    // Whether a trigger or a grip counts as pressed, from how far it is pulled: pressed from three
