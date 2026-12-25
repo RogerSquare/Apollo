@@ -145,6 +145,7 @@ int main() {
         // The pose jumps ten centimetres in one frame (tracking found the thing again) while the hand
         // moves at a walk: that is not a speed of nine metres a second.
         motion.Reset();
+        motion.TakeTally();
         fastest = 0;
         place = 0;
         for (int i = 0; i < 40; i++, time += frame) {
@@ -154,6 +155,11 @@ int main() {
             fastest = std::max(fastest, motion.linear.Length());
         }
         expect(fastest < 1.0, "a jump of the pose is not read as speed");
+        {
+            const pythia::Motion::Tally tally = motion.TakeTally();
+            expect(tally.poses == 40 && tally.jumps == 1 && tally.gaps == 0, "and it is counted: forty poses, one jump, none missing");
+            expect(motion.TakeTally().poses == 0, "a count that was taken starts again");
+        }
         expect(about(motion.linear.x, 0.5, 0.05), "and the speed from before goes on after it");
 
         // Lost from sight for half a second: the next pose starts afresh.
@@ -264,6 +270,25 @@ int main() {
         const uint8_t unread[16] = {'P', 'F', 1, 0x00, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
         pythia::ReadFingerMessage(unread, sizeof(unread), 3000);
         expect(!pythia::TouchFromHeadset(0).read && pythia::TouchFromHeadset(0).time == 2000, "a controller the app does not read says nothing new");
+
+        // What the wearer chose, at the end of a longer message still.
+        expect(!pythia::FreeHandsPlay(3000), "nothing said of a free hand: it is left to the controller");
+        const uint8_t automatic[17] = {'P', 'F', 1, 0x00, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x80, 0x80, 1};
+        expect(pythia::ReadFingerMessage(automatic, sizeof(automatic), 4000) && pythia::FreeHandsPlay(4100),
+               "the app says the choice is on Automatic: a free hand plays");
+        expect(!pythia::FreeHandsPlay(4000 + 2'500'000'000LL), "and not once the app has been silent for two seconds");
+        const uint8_t forced[17] = {'P', 'F', 1, 0x00, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x80, 0x80, 0};
+        pythia::ReadFingerMessage(forced, sizeof(forced), 5000);
+        expect(!pythia::FreeHandsPlay(5100), "the app says controllers were chosen: it does not");
+
+        // A hand and its controller, while the controllers are in play.
+        expect(!pythia::HandPlays(false, true, false, false) && !pythia::HandPlays(false, true, false, true),
+               "not on Automatic, a hand never takes over");
+        expect(pythia::HandPlays(true, true, false, false), "a hand that is seen takes over from the controller it put down");
+        expect(pythia::HandPlays(true, true, true, false), "also while the controller lies in sight");
+        expect(!pythia::HandPlays(true, false, true, true), "a controller picked up again has the hand back");
+        expect(pythia::HandPlays(true, false, false, true) && !pythia::HandPlays(true, false, false, false),
+               "with neither in sight nothing changes hands");
 
         // One store for each hand.
         pythia::FingersOf(0).curl[1] = 0.25f;
