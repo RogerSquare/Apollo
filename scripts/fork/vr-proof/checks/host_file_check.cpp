@@ -142,6 +142,20 @@ int main() {
         }
         expect(fastest < 0.15, "a hand held still does not read as moving");
 
+        // The pose jumps ten centimetres in one frame (tracking found the thing again) while the hand
+        // moves at a walk: that is not a speed of nine metres a second.
+        motion.Reset();
+        fastest = 0;
+        place = 0;
+        for (int i = 0; i < 40; i++, time += frame) {
+            place += 0.5 * frame / 1e9;
+            if (i == 20) place += 0.10;
+            motion.Update(time, {place, 1, 0}, {0, 0, 0, 1});
+            fastest = std::max(fastest, motion.linear.Length());
+        }
+        expect(fastest < 1.0, "a jump of the pose is not read as speed");
+        expect(about(motion.linear.x, 0.5, 0.05), "and the speed from before goes on after it");
+
         // Lost from sight for half a second: the next pose starts afresh.
         motion.Update(time + 500'000'000, {3, 3, 3}, {0, 0, 0, 1});
         expect(!motion.valid && motion.linear.Length() == 0, "a jump after half a second out of sight is not a speed");
@@ -211,6 +225,18 @@ int main() {
         expect(shown[1] >= 0.8f, "a half-pulled trigger has a finger on it, whatever tracking says");
         expect(shown[2] >= 0.9f && shown[3] == 0.f, "a pressed grip closes the middle finger, and only that one");
         expect(shown[0] == 1.f, "a touched stick has the thumb on it");
+
+        // The fingers as the headset's own app sends them.
+        const uint8_t message[14] = {'P', 'F', 1, 0x02, 9, 9, 9, 9, 9, 0, 255, 128, 51, 204};
+        expect(pythia::ReadFingerMessage(message, sizeof(message), 1234), "a finger message from the headset's app is read");
+        expect(!pythia::FingersFromHeadset(0).seen, "a hand it says it does not see is not seen");
+        const pythia::Fingers& right = pythia::FingersFromHeadset(1);
+        expect(right.seen && right.time == 1234 && right.curl[0] == 0.f && right.curl[1] == 1.f, "the hand it sees has its fingers, thumb first");
+        expect(right.curl[2] > 0.49f && right.curl[2] < 0.51f && right.curl[3] > 0.19f && right.curl[3] < 0.21f, "each from straight to closed");
+        expect(!pythia::ReadFingerMessage(message, 13, 1) && !pythia::ReadFingerMessage((const uint8_t*)"XF\1...........", 14, 1),
+               "a short message or one of another kind is left alone");
+        const uint8_t newer[14] = {'P', 'F', 2, 0x03};
+        expect(!pythia::ReadFingerMessage(newer, sizeof(newer), 1), "and so is one of a version this does not know");
 
         // One store for each hand.
         pythia::FingersOf(0).curl[1] = 0.25f;

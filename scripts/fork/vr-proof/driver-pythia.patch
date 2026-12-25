@@ -1,5 +1,5 @@
 diff --git a/driver_cloudxr/ControllerDriver.cpp b/driver_cloudxr/ControllerDriver.cpp
-index a30f479..ea346cf 100644
+index a30f479..a166d6d 100644
 --- a/driver_cloudxr/ControllerDriver.cpp
 +++ b/driver_cloudxr/ControllerDriver.cpp
 @@ -21,9 +21,13 @@
@@ -292,7 +292,7 @@ index a30f479..ea346cf 100644
              }
  
              TraceLoggingWriteStop(local, "ControllerDriver_UpdateInputsState");
-@@ -758,6 +953,146 @@ namespace {
+@@ -758,6 +953,153 @@ namespace {
              return m_deviceIndex;
          }
  
@@ -315,19 +315,26 @@ index a30f479..ea346cf 100644
 +            using namespace DirectX;
 +            const bool isLeft = m_role == vr::TrackedControllerRole_LeftHand;
 +
-+            // As the hand is seen, when it has been within the last tenth of a second.
++            // As the hand is seen, when it has been within the last moment: by the headset's own app, which
++            // goes on seeing a hand that holds a controller, or failing that by the runtime's hand tracking,
++            // which does not.
++            const pythia::Fingers& sent = pythia::FingersFromHeadset(isLeft ? 0 : 1);
 +            const pythia::Fingers& hand = pythia::FingersOf(isLeft ? 0 : 1);
-+            const bool seen = hand.seen && time - hand.time < 100'000'000;
++            const int source = sent.seen && time - sent.time < 250'000'000   ? 2
++                               : hand.seen && time - hand.time < 150'000'000 ? 1
++                                                                             : 0;
 +            float wanted[5];
-+            pythia::FingerTargets(seen ? &hand : nullptr, touch, wanted);
-+            if ((seen != m_saidFingersSeen || !m_hasSaidFingers) && time - m_saidFingersAt > 2'000'000'000 &&
++            pythia::FingerTargets(source == 2 ? &sent : source == 1 ? &hand : nullptr, touch, wanted);
++            if ((source != m_saidFingersSource || !m_hasSaidFingers) && time - m_saidFingersAt > 2'000'000'000 &&
 +                !m_isYieldingToHand) {
-+                m_saidFingersSeen = seen;
++                m_saidFingersSource = source;
 +                m_hasSaidFingers = true;
 +                m_saidFingersAt = time;
 +                DriverLog("Pythia: %s controller's fingers follow %s",
 +                          isLeft ? "left" : "right",
-+                          seen ? "the hand as the headset sees it" : "its trigger, grip and touch: the hand is not seen");
++                          source == 2   ? "the hand as the headset's app sees it"
++                          : source == 1 ? "the hand as the runtime sees it"
++                                        : "its trigger, grip and touch: the hand is not seen");
 +            }
 +
 +            // Evened out over a twentieth of a second: a finger half hidden by the controller is seen
@@ -439,7 +446,7 @@ index a30f479..ea346cf 100644
          bool IsTracked() const override {
              return m_isTracked;
          }
-@@ -790,6 +1125,38 @@ namespace {
+@@ -790,6 +1132,38 @@ namespace {
          bool m_useSystemButton = true;
          bool m_isTracked = false;
          bool m_isYieldingToHand = false;
@@ -463,7 +470,7 @@ index a30f479..ea346cf 100644
 +        float m_openPose[k_BoneCount][7] = {};
 +        float m_curl[5] = {1.f, 1.f, 1.f, 1.f, 1.f};
 +        XrTime m_fingersAt = 0;
-+        bool m_saidFingersSeen = false;
++        int m_saidFingersSource = 0;
 +        bool m_hasSaidFingers = false;
 +        XrTime m_saidFingersAt = 0;
 +        // Pythia: the controller's speed, worked out from its poses, and what was last said of it.
@@ -1511,7 +1518,7 @@ index 7d16c66..61f9dd5 100644
  } // namespace
  
 diff --git a/driver_cloudxr/HmdDriver.cpp b/driver_cloudxr/HmdDriver.cpp
-index 1748129..b45f069 100644
+index 1748129..654977c 100644
 --- a/driver_cloudxr/HmdDriver.cpp
 +++ b/driver_cloudxr/HmdDriver.cpp
 @@ -25,6 +25,7 @@
@@ -1522,7 +1529,42 @@ index 1748129..b45f069 100644
  #include "SharedMemory.h"
  #include "Tracing.h"
  #include "Utilities.h"
-@@ -1353,8 +1354,18 @@ namespace {
+@@ -212,6 +213,24 @@ namespace {
+             DriverLog(m_xrGetDisplayRefreshRateFB ? "Instance supports setting display refresh rate"
+                                                   : "Instance does not support setting display refresh rate");
+ 
++            // Pythia: a line to the headset's own app, over the runtime's data channel (see
++            // UpdateHeadsetChannel). Without the functions there is simply no line.
++            if (m_extensions.IsEnabled(XR_NV_OPAQUE_DATA_CHANNEL_EXTENSION_NAME)) {
++                xrGetInstanceProcAddr(
++                    m_instance.Get(), "xrCreateOpaqueDataChannelNV", (PFN_xrVoidFunction*)&m_xrCreateOpaqueDataChannelNV);
++                xrGetInstanceProcAddr(
++                    m_instance.Get(), "xrDestroyOpaqueDataChannelNV", (PFN_xrVoidFunction*)&m_xrDestroyOpaqueDataChannelNV);
++                xrGetInstanceProcAddr(m_instance.Get(),
++                                      "xrGetOpaqueDataChannelStateNV",
++                                      (PFN_xrVoidFunction*)&m_xrGetOpaqueDataChannelStateNV);
++                xrGetInstanceProcAddr(m_instance.Get(),
++                                      "xrReceiveOpaqueDataChannelNV",
++                                      (PFN_xrVoidFunction*)&m_xrReceiveOpaqueDataChannelNV);
++                xrGetInstanceProcAddr(m_instance.Get(),
++                                      "xrShutdownOpaqueDataChannelNV",
++                                      (PFN_xrVoidFunction*)&m_xrShutdownOpaqueDataChannelNV);
++            }
++
+             TraceLoggingWriteStop(local, "HmdDriver_Ctor");
+         }
+ 
+@@ -1136,6 +1155,9 @@ namespace {
+                 syncInfo.countActiveActionSets = 1;
+                 CHECK_XRCMD(xrSyncActions(m_session.Get(), &syncInfo));
+ 
++                // Pythia: what the headset's own app has to say (the fingers), before the hands are made.
++                UpdateHeadsetChannel(m_frameState.predictedDisplayTime);
++
+                 for (uint32_t side = 0; side < 2; side++) {
+                     m_controllerDriver[side]->UpdateInputsState(m_frameState.predictedDisplayTime);
+                     if (m_handDriver[side]) {
+@@ -1353,8 +1375,18 @@ namespace {
  
              vr::VRDriverInput()->UpdateBooleanComponent(m_components[ComponentPresence], m_frameState.shouldRender, 0);
  
@@ -1542,7 +1584,84 @@ index 1748129..b45f069 100644
                  float refreshRate = 1e9f / m_frameState.predictedDisplayPeriod;
                  TraceLoggingWriteTagged(
                      local, "HmdDriver_UpdateHeadProperties", TLArg(refreshRate, "PredictedRefreshRate"));
-@@ -1563,9 +1574,37 @@ namespace {
+@@ -1556,6 +1588,76 @@ namespace {
+                 m_deviceIndex, vr::VREvent_DriverRequestedQuit, (vr::VREvent_Data_t&)event, 0);
+         }
+ 
++        // Pythia: a line to the headset's own app.
++        //
++        // The runtime has a channel for whatever an app on the headset and the program on the PC want to
++        // tell each other, carried with the stream. This driver is that program. It opens one channel, under
++        // a name Pythia on the headset knows, and reads what arrives: for now, how far the wearer's fingers
++        // are closed, which the headset sees also on a hand that holds a controller and the runtime's own
++        // hand tracking does not give (PythiaHost.h, ControllerDriver.cpp).
++        //
++        // Asked every frame and never waited for. A channel that has closed is opened again two seconds
++        // later, for a headset that comes back.
++        void UpdateHeadsetChannel(XrTime time) {
++            if (!m_xrCreateOpaqueDataChannelNV || !m_xrGetOpaqueDataChannelStateNV || !m_xrReceiveOpaqueDataChannelNV) {
++                return;
++            }
++            if (m_headsetChannel == XR_NULL_HANDLE) {
++                if (m_headsetChannelTried && time - m_headsetChannelTried < 2'000'000'000) {
++                    return;
++                }
++                m_headsetChannelTried = time;
++                XrOpaqueDataChannelCreateInfoNV info = {XR_TYPE_OPAQUE_DATA_CHANNEL_CREATE_INFO_NV};
++                info.systemId = m_system.Id;
++                memcpy(info.uuid.data, pythia::k_HeadsetChannel, sizeof(info.uuid.data));
++                const XrResult result = m_xrCreateOpaqueDataChannelNV(m_instance.Get(), &info, &m_headsetChannel);
++                if (XR_FAILED(result)) {
++                    m_headsetChannel = XR_NULL_HANDLE;
++                    if (!m_saidHeadsetChannelFailed) {
++                        m_saidHeadsetChannelFailed = true;
++                        DriverLog("Pythia: no line to the headset's app: the channel could not be opened (%s)", xr::ToCString(result));
++                    }
++                    return;
++                }
++            }
++
++            XrOpaqueDataChannelStateNV state = {XR_TYPE_OPAQUE_DATA_CHANNEL_STATE_NV};
++            if (XR_FAILED(m_xrGetOpaqueDataChannelStateNV(m_headsetChannel, &state))) {
++                return;
++            }
++            const bool connected = state.state == XR_OPAQUE_DATA_CHANNEL_STATUS_CONNECTED_NV;
++            if (connected != m_headsetChannelConnected) {
++                m_headsetChannelConnected = connected;
++                DriverLog("Pythia: the line to the headset's app is %s", connected ? "open" : "closed");
++            }
++            if (state.state == XR_OPAQUE_DATA_CHANNEL_STATUS_DISCONNECTED_NV) {
++                if (m_xrShutdownOpaqueDataChannelNV) {
++                    m_xrShutdownOpaqueDataChannelNV(m_headsetChannel);
++                }
++                if (m_xrDestroyOpaqueDataChannelNV) {
++                    m_xrDestroyOpaqueDataChannelNV(m_headsetChannel);
++                }
++                m_headsetChannel = XR_NULL_HANDLE;
++                m_headsetChannelTried = time;
++                return;
++            }
++            if (!connected) {
++                return;
++            }
++
++            uint8_t message[256];
++            for (int i = 0; i < 16; i++) {
++                uint32_t size = 0;
++                if (XR_FAILED(m_xrReceiveOpaqueDataChannelNV(m_headsetChannel, sizeof(message), &size, message)) || size == 0) {
++                    break;
++                }
++                if (pythia::ReadFingerMessage(message, size, time) && !m_saidHeadsetFingers) {
++                    m_saidHeadsetFingers = true;
++                    DriverLog("Pythia: the headset's app is sending the wearer's fingers");
++                }
++            }
++        }
++
+         void UpdateHandRole(uint32_t side, XrTime time) {
+             const bool isHandActive = m_handDriver[side]->IsActive();
+             const bool isControllerTracked = m_controllerDriver[side]->IsTracked();
+@@ -1563,9 +1665,37 @@ namespace {
              // With XR_EXT_hand_tracking_data_source, the hand is only active when the hand is actually tracked (not
              // holding a controller), so it has priority. Otherwise, the runtime may derive the hand from the controller
              // being held, so the controller has priority.
@@ -1583,7 +1702,25 @@ index 1748129..b45f069 100644
              if (wantsHand == m_isHandInControl[side]) {
                  m_handRoleChangeTime[side] = 0;
                  return;
-@@ -2134,6 +2173,8 @@ namespace {
+@@ -2105,6 +2235,17 @@ namespace {
+         float m_refreshRate = 0;
+         PFN_xrEnumerateDisplayRefreshRatesFB m_xrEnumerateDisplayRefreshRatesFB = nullptr;
+         PFN_xrGetDisplayRefreshRateFB m_xrGetDisplayRefreshRateFB = nullptr;
++        // Pythia: the line to the headset's own app (see UpdateHeadsetChannel).
++        PFN_xrCreateOpaqueDataChannelNV m_xrCreateOpaqueDataChannelNV = nullptr;
++        PFN_xrDestroyOpaqueDataChannelNV m_xrDestroyOpaqueDataChannelNV = nullptr;
++        PFN_xrGetOpaqueDataChannelStateNV m_xrGetOpaqueDataChannelStateNV = nullptr;
++        PFN_xrReceiveOpaqueDataChannelNV m_xrReceiveOpaqueDataChannelNV = nullptr;
++        PFN_xrShutdownOpaqueDataChannelNV m_xrShutdownOpaqueDataChannelNV = nullptr;
++        XrOpaqueDataChannelNV m_headsetChannel = XR_NULL_HANDLE;
++        XrTime m_headsetChannelTried = 0;
++        bool m_headsetChannelConnected = false;
++        bool m_saidHeadsetChannelFailed = false;
++        bool m_saidHeadsetFingers = false;
+         PFN_xrRequestDisplayRefreshRateFB m_xrRequestDisplayRefreshRateFB = nullptr;
+         std::vector<float> m_availableRefreshRates;
+         float m_requestedRefreshRate = 0;
+@@ -2134,6 +2275,8 @@ namespace {
          std::unique_ptr<IControllerDriver> m_controllerDriver[2];
          std::unique_ptr<IHandDriver> m_handDriver[2];
          bool m_isHandInControl[2] = {};
@@ -1594,10 +1731,10 @@ index 1748129..b45f069 100644
          XrFrameState m_frameState = {XR_TYPE_FRAME_STATE};
 diff --git a/driver_cloudxr/PythiaHost.h b/driver_cloudxr/PythiaHost.h
 new file mode 100644
-index 0000000..293b509
+index 0000000..fca4eb3
 --- /dev/null
 +++ b/driver_cloudxr/PythiaHost.h
-@@ -0,0 +1,337 @@
+@@ -0,0 +1,388 @@
 +// Pythia: what Pythia Host tells this driver, for the parts of it that are not a hand.
 +//
 +// Pythia Host keeps a small text file of name=value lines for the driver while a game runs. Its place is
@@ -1749,7 +1886,13 @@ index 0000000..293b509
 +            if (!m_hasLast || elapsed > k_Gap) {
 +                // The first pose, or the first after it was lost: no speed can be read from one pose.
 +                Reset();
++            } else if (valid && !m_skipped && Jumped(position, orientation, elapsed)) {
++                // The pose jumped: tracking found the thing again, or put it right. For that one frame
++                // the speed stays what it was. (Seen in the first session: three readings of 12 m/s and
++                // over, which no hand does.) A real movement goes on into the next frame, which is taken.
++                m_skipped = true;
 +            } else {
++                m_skipped = false;
 +                const Vec moved = {(position.x - m_lastPosition.x) / elapsed,
 +                                   (position.y - m_lastPosition.y) / elapsed,
 +                                   (position.z - m_lastPosition.z) / elapsed};
@@ -1796,9 +1939,21 @@ index 0000000..293b509
 +            angular = {};
 +            valid = false;
 +            m_hasLast = false;
++            m_skipped = false;
 +        }
 +
 +      private:
++        // Whether this pose is a jump from the last: the speed it would mean differs from the speed so far
++        // by more than a hand can change it within one frame (4 m/s, which at 90 frames a second is
++        // thirty-six times the pull of gravity).
++        bool Jumped(const Vec& position, const Quat&, double elapsed) const {
++            const Vec moved = {(position.x - m_lastPosition.x) / elapsed - linear.x,
++                               (position.y - m_lastPosition.y) / elapsed - linear.y,
++                               (position.z - m_lastPosition.z) / elapsed - linear.z};
++            return moved.Length() > 4.0;
++        }
++
++        bool m_skipped = false;
 +        // Poses further apart than this (seconds) are not one movement.
 +        static constexpr double k_Gap = 0.1;
 +        // Over how long (seconds) the speed is evened out: about two frames at 90 a second. A flick of the
@@ -1852,6 +2007,39 @@ index 0000000..293b509
 +    inline Fingers& FingersOf(int side) {
 +        static Fingers both[2];
 +        return both[side & 1];
++    }
++
++    // The same again, as the headset's own app sees the fingers and sends them with the stream. The runtime
++    // gives no hand joints for a hand that holds a controller (seen in the owner's session of 2026-12-24:
++    // twenty minutes of "the hand is not seen"), but the headset still sees that hand, and its app can say.
++    inline Fingers& FingersFromHeadset(int side) {
++        static Fingers both[2];
++        return both[side & 1];
++    }
++
++    // The channel the driver opens for the headset's app, by the name both use for it. Sixteen bytes that
++    // read the same whichever way round a GUID's first three parts are written.
++    static constexpr uint8_t k_HeadsetChannel[16] = {0x50, 0x50, 0x50, 0x50, 0x59, 0x59, 0x54, 0x54,
++                                                     0x48, 0x49, 0x41, 0x46, 0x4E, 0x47, 0x52, 0x53};
++
++    // A message from the headset's app about the fingers: 'P' 'F', a version (1), which hands it sees (bit 0
++    // the left, bit 1 the right), then five bytes a hand, left hand first: thumb, index, middle, ring,
++    // little, from 0 held straight to 255 closed. False for anything else.
++    inline bool ReadFingerMessage(const uint8_t* data, size_t size, long long time) {
++        if (!data || size < 14 || data[0] != 'P' || data[1] != 'F' || data[2] != 1) {
++            return false;
++        }
++        for (int side = 0; side < 2; side++) {
++            Fingers& fingers = FingersFromHeadset(side);
++            fingers.seen = (data[3] >> side) & 1;
++            if (fingers.seen) {
++                for (int i = 0; i < 5; i++) {
++                    fingers.curl[i] = data[4 + side * 5 + i] / 255.f;
++                }
++                fingers.time = time;
++            }
++        }
++        return true;
 +    }
 +
 +    // How far a finger is closed, from how near its tip is to its knuckle (the joint at its base) against
