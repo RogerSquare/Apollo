@@ -69,6 +69,8 @@ set(SUNSHINE_TARGET_FILES
         "${CMAKE_SOURCE_DIR}/src/host_policy.cpp"
         "${CMAKE_SOURCE_DIR}/src/vr_session.h"
         "${CMAKE_SOURCE_DIR}/src/vr_session.cpp"
+        "${CMAKE_SOURCE_DIR}/src/places.h"
+        "${CMAKE_SOURCE_DIR}/src/places.cpp"
         "${CMAKE_SOURCE_DIR}/src/display_device.h"
         "${CMAKE_SOURCE_DIR}/src/display_device.cpp"
         "${CMAKE_SOURCE_DIR}/src/entry_handler.cpp"

@@ -573,6 +573,34 @@ Saved in `config\pythia-host-vr.json`. The web UI's VR page shows all of it.
   A gamepad during a VR session is not there.
 - Whether the PC's desk monitor and desk audio rules should apply to VR sessions.
 
+## Places (`/places`, paired HTTPS port)
+
+The headset app can draw a 360-degree picture all round its wearer while a game plays on a
+screen (a "place"). Such pictures are made on the PC, and this is how they reach the headset
+without anyone carrying a file: the PC's owner puts them in one folder, and a paired device
+lists that folder and fetches from it. `src/places.{h,cpp}`, handlers in `src/nvhttp.cpp`.
+
+- **The folder**: `Pythia Places` in the PC's shared pictures folder
+  (`C:\Users\Public\Pictures\Pythia Places`), which every user of the PC can write to and the
+  host, running as the system, can read. `places_dir = D:\Somewhere` in the settings file moves
+  it. The default folder is made the first time a device asks for the list.
+- **A place** is one picture file directly in the folder (`.jpg`, `.jpeg`, `.png`, `.heic`,
+  `.heif`), up to 512 MB: `Crypt room.jpg`. A small picture for the headset's list may sit beside
+  it as `Crypt room.card.jpg`. Folders inside the folder, names starting with a dot and every
+  other kind of file are not offered.
+- `GET /places` answers `{"folder":"...","places":[{"id":"Crypt room.jpg","name":"Crypt room",
+  "bytes":15546699,"modified":1766690000,"card":true}]}`, by name.
+- `GET /places/file?id=Crypt%20room.jpg&part=picture` answers the file; `part=card` the small
+  picture. `id` is looked up in the list and never joined to a path, so nothing outside the
+  folder can be asked for (`tests/unit/test_places.cpp`).
+- **Who may ask**: a paired device with the right to list this PC's games. Nothing is sent
+  anywhere unasked.
+- The headset app's capture tools put a finished place there
+  (`tools/environments/publish_place.py` in the app's repository).
+
+Not there: a setting for the folder in the web console, and anything but single pictures
+(depth, motion and sound are planned for places and would make a place a folder of files).
+
 ## Tests
 
 ```powershell
@@ -589,6 +617,8 @@ build-tests\tests\test_sunshine.exe --gtest_filter=HostPolicy*
   Apollo's own nvhttp signatures.
 - Host policy: `src/host_policy.{h,cpp}` (new), `config.{h,cpp}`, `crypto.h`, `nvhttp.{h,cpp}`,
   `confighttp.cpp`, `tests/unit/test_host_policy.cpp`.
+- Places: `src/places.{h,cpp}` (new), two handlers in `nvhttp.cpp`, the `places_dir` setting in
+  `config.{h,cpp}`, `BRAND_VENDOR_W` in `branding.h.in`, `tests/unit/test_places.cpp`.
 - Pairing (`nvhttp.{h,cpp}`, `confighttp.cpp`, `video.{h,cpp}`): `/api/host`, the `rights` option of
   `/api/pin`, the list of devices waiting for a PIN (its own lock: it is read from the web console's
   thread while pairings come and go on nvhttp's), and `insert_or_assign` where upstream's `emplace`

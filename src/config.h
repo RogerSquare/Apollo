@@ -287,6 +287,8 @@ namespace config {
     std::vector<prep_cmd_t> prep_cmds;
     std::vector<prep_cmd_t> state_cmds;
     std::vector<server_cmd_t> server_cmds;
+    /// The folder of pictures offered to paired devices as places (fork). Empty: the default, see places.h.
+    std::string places_dir;
   };
 
   extern video_t video;
