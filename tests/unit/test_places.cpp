@@ -97,13 +97,46 @@ TEST(Places, AFileIsOnlyEverOneTheListNamed) {
   EXPECT_EQ(places::file(folder.dir, "..\\" + name, "picture"), std::nullopt);
   EXPECT_EQ(places::file(folder.dir, outside.string(), "picture"), std::nullopt);
 
-  // A name is matched as the list wrote it, and a part is one of the two.
+  // A name is matched as the list wrote it, and a part is one of the known ones.
   EXPECT_EQ(places::file(folder.dir, "crypt room.jpg", "picture"), std::nullopt);
   EXPECT_EQ(places::file(folder.dir, "", "picture"), std::nullopt);
   EXPECT_EQ(places::file(folder.dir, "Crypt room.jpg", "anything"), std::nullopt);
+  EXPECT_EQ(places::file(folder.dir, "Crypt room.jpg", "../notes"), std::nullopt);
 
   std::error_code ec;
   fs::remove(outside, ec);
+}
+
+TEST(Places, APlaceHasItsParts) {
+  folder_t folder;
+  folder.put("Crypt room.jpg");
+  folder.put("Crypt room.card.jpg");
+  folder.put("Crypt room.depth.png", "0123456789");
+  folder.put("Crypt room.motion.mp4", "film");
+  folder.put("Crypt room.motion.json", "{}");
+  folder.put("Crypt room.motion.txt", "not a part");
+  folder.put("beach.png");
+  folder.put("beach.motion.mp4", "");      // empty: not a part
+
+  const auto answer = places::list(folder.dir);
+  // A film is not a place. (A depth picture is still listed as one, for devices from before
+  // parts were listed: they find it by its name.)
+  EXPECT_EQ(ids(answer), (std::vector<std::string> {"beach.png", "Crypt room.jpg", "Crypt room.depth.png"}));
+  const auto &crypt = answer["places"][1]["parts"];
+  EXPECT_EQ(crypt.size(), 4);
+  EXPECT_EQ(crypt["depth"]["bytes"], 10);
+  EXPECT_GT(crypt["motion"]["modified"].get<std::int64_t>(), 1'600'000'000);
+  EXPECT_TRUE(crypt.contains("card"));
+  EXPECT_TRUE(crypt.contains("motion-map"));
+  EXPECT_TRUE(answer["places"][0]["parts"].empty());
+
+  EXPECT_EQ(places::file(folder.dir, "Crypt room.jpg", "depth"), std::optional {folder.dir / "Crypt room.depth.png"});
+  EXPECT_EQ(places::file(folder.dir, "Crypt room.jpg", "motion"), std::optional {folder.dir / "Crypt room.motion.mp4"});
+  EXPECT_EQ(places::file(folder.dir, "Crypt room.jpg", "motion-map"), std::optional {folder.dir / "Crypt room.motion.json"});
+  EXPECT_EQ(places::file(folder.dir, "beach.png", "motion"), std::nullopt);
+  EXPECT_EQ(places::file(folder.dir, "beach.png", "depth"), std::nullopt);
+  // A film cannot be asked for as if it were a place.
+  EXPECT_EQ(places::file(folder.dir, "Crypt room.motion.mp4", "picture"), std::nullopt);
 }
 
 TEST(Places, NoFolderOffersNothing) {
@@ -119,4 +152,10 @@ TEST(Places, OnlyPicturesHaveAType) {
   EXPECT_EQ(places::content_type("a.heic"), "image/heic");
   EXPECT_EQ(places::content_type("a.exe"), "");
   EXPECT_EQ(places::content_type("jpg"), "");
+  // A part can be a film or a list; neither is a picture.
+  EXPECT_EQ(places::content_type("a.mp4"), "video/mp4");
+  EXPECT_EQ(places::content_type("a.json"), "application/json");
+  EXPECT_TRUE(places::is_picture("a.jpeg"));
+  EXPECT_FALSE(places::is_picture("a.mp4"));
+  EXPECT_FALSE(places::is_picture("a.json"));
 }
