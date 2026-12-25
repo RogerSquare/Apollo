@@ -8,10 +8,22 @@
       "simulate_render_model": false,
       "simulate_HMD": false,
       "autoremappings": [
-        { "from": "/user/hand/right/input/trigger", "to": "/user/hand/right/input/index_pinch" },
-        { "from": "/user/hand/right/input/grip", "to": "/user/hand/right/input/grip" },
-        { "from": "/user/hand/right/input/thumbstick", "to": "/user/hand/right/input/thumbstick" },
-        { "from": "/user/hand/right/input/secondary", "to": "/user/hand/right/input/pinky_pinch" }
+        {
+          "from": "/user/hand/right/input/trigger",
+          "to": "/user/hand/right/input/index_pinch"
+        },
+        {
+          "from": "/user/hand/right/input/grip",
+          "to": "/user/hand/right/input/grip"
+        },
+        {
+          "from": "/user/hand/right/input/thumbstick",
+          "to": "/user/hand/right/input/thumbstick"
+        },
+        {
+          "from": "/user/hand/right/input/secondary",
+          "to": "/user/hand/right/input/pinky_pinch"
+        }
       ]
     },
     {
@@ -20,12 +32,88 @@
       "simulate_controller_type": true,
       "simulate_render_model": "full",
       "simulate_HMD": true,
-      "autoremappings": [
-        { "from": "/user/hand/right/input/trigger", "to": "/user/hand/right/input/index_pinch" },
-        { "from": "/user/hand/right/input/grip", "to": "/user/hand/right/input/grip" },
-        { "from": "/user/hand/right/input/joystick", "to": "/user/hand/right/input/thumbstick" },
-        { "from": "/user/hand/right/input/b", "to": "/user/hand/right/input/pinky_pinch", "mirror": false },
-        { "from": "/user/hand/left/input/y", "to": "/user/hand/left/input/pinky_pinch", "mirror": false }
+      "autoremappings": [],
+      "remappings": [
+        {
+          "from": {
+            "path": "/user/hand/right/input/trigger"
+          },
+          "to": {
+            "path": "/user/hand/right/input/index_pinch",
+            "parameters_mode": "copy"
+          },
+          "mirror": false
+        },
+        {
+          "from": {
+            "path": "/user/hand/left/input/trigger"
+          },
+          "to": {
+            "path": "/user/hand/left/input/index_pinch",
+            "parameters_mode": "copy"
+          },
+          "mirror": false
+        },
+        {
+          "from": {
+            "path": "/user/hand/right/input/grip"
+          },
+          "to": {
+            "path": "/user/hand/right/input/grip",
+            "parameters_mode": "copy"
+          },
+          "mirror": false
+        },
+        {
+          "from": {
+            "path": "/user/hand/left/input/grip"
+          },
+          "to": {
+            "path": "/user/hand/left/input/grip",
+            "parameters_mode": "copy"
+          },
+          "mirror": false
+        },
+        {
+          "from": {
+            "path": "/user/hand/right/input/joystick"
+          },
+          "to": {
+            "path": "/user/hand/right/input/thumbstick",
+            "parameters_mode": "copy"
+          },
+          "mirror": false
+        },
+        {
+          "from": {
+            "path": "/user/hand/left/input/joystick"
+          },
+          "to": {
+            "path": "/user/hand/left/input/thumbstick",
+            "parameters_mode": "copy"
+          },
+          "mirror": false
+        },
+        {
+          "from": {
+            "path": "/user/hand/right/input/b"
+          },
+          "to": {
+            "path": "/user/hand/right/input/pinky_pinch",
+            "parameters_mode": "copy"
+          },
+          "mirror": false
+        },
+        {
+          "from": {
+            "path": "/user/hand/left/input/y"
+          },
+          "to": {
+            "path": "/user/hand/left/input/pinky_pinch",
+            "parameters_mode": "copy"
+          },
+          "mirror": false
+        }
       ]
     },
     {
@@ -35,10 +123,22 @@
       "simulate_render_model": "full",
       "simulate_HMD": true,
       "autoremappings": [
-        { "from": "/user/hand/right/input/trigger", "to": "/user/hand/right/input/index_pinch" },
-        { "from": "/user/hand/right/input/grip", "to": "/user/hand/right/input/grip" },
-        { "from": "/user/hand/right/input/thumbstick", "to": "/user/hand/right/input/thumbstick" },
-        { "from": "/user/hand/right/input/b", "to": "/user/hand/right/input/pinky_pinch" }
+        {
+          "from": "/user/hand/right/input/trigger",
+          "to": "/user/hand/right/input/index_pinch"
+        },
+        {
+          "from": "/user/hand/right/input/grip",
+          "to": "/user/hand/right/input/grip"
+        },
+        {
+          "from": "/user/hand/right/input/thumbstick",
+          "to": "/user/hand/right/input/thumbstick"
+        },
+        {
+          "from": "/user/hand/right/input/b",
+          "to": "/user/hand/right/input/pinky_pinch"
+        }
       ]
     }
   ]
