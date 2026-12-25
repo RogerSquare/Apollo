@@ -24,6 +24,19 @@ namespace places {
     /// What marks a place's small picture: `Crypt room.card.jpg` beside `Crypt room.jpg`.
     const std::string CARD_ENDING = ".card.jpg";
 
+    /// A place's parts: the name a device asks by, and what the file's name ends in after the
+    /// place's own name.
+    struct part_name_t {
+      const char *name;
+      const char *ending;
+    };
+    constexpr part_name_t PARTS[] = {
+      {"card", ".card.jpg"},
+      {"depth", ".depth.png"},
+      {"motion", ".motion.mp4"},
+      {"motion-map", ".motion.json"},
+    };
+
     std::string utf8(const fs::path &path) {
       const auto text = path.u8string();
       return {text.begin(), text.end()};
@@ -41,10 +54,34 @@ namespace places {
       return text;
     }
 
+    fs::path part_of(const fs::path &picture, const std::string &ending) {
+      auto part = picture;
+      part.replace_extension(ending);
+      return part;
+    }
+
     fs::path card_of(const fs::path &picture) {
-      auto card = picture;
-      card.replace_extension(CARD_ENDING);
-      return card;
+      return part_of(picture, CARD_ENDING);
+    }
+
+    /// The parts a place has, each with its size and when it was written.
+    nlohmann::json parts_of(const fs::path &picture) {
+      auto found = nlohmann::json::object();
+      for (const auto &part : PARTS) {
+        std::error_code ec;
+        const auto file = part_of(picture, part.ending);
+        if (!fs::is_regular_file(file, ec) || ec) {
+          continue;
+        }
+        const auto bytes = fs::file_size(file, ec);
+        if (ec || bytes == 0 || bytes > MAX_BYTES) {
+          continue;
+        }
+        const auto written = fs::last_write_time(file, ec);
+        const auto modified = ec ? 0 : std::chrono::duration_cast<std::chrono::seconds>(std::chrono::file_clock::to_sys(written).time_since_epoch()).count();
+        found[part.name] = {{"bytes", bytes}, {"modified", static_cast<std::int64_t>(modified)}};
+      }
+      return found;
     }
 
     struct place_t {
@@ -68,7 +105,7 @@ namespace places {
           }
           const auto &picture = it->path();
           const auto id = utf8(picture.filename());
-          if (id.empty() || id.front() == '.' || lower(id).ends_with(CARD_ENDING) || content_type(picture).empty()) {
+          if (id.empty() || id.front() == '.' || lower(id).ends_with(CARD_ENDING) || !is_picture(picture)) {
             continue;
           }
           const auto bytes = it->file_size(each);
@@ -117,6 +154,7 @@ namespace places {
         {"bytes", place.bytes},
         {"modified", place.modified},
         {"card", place.card},
+        {"parts", parts_of(place.picture)},
       });
     }
     std::string where;
@@ -128,7 +166,18 @@ namespace places {
   }
 
   std::optional<fs::path> file(const fs::path &dir, const std::string &id, const std::string &part) {
-    if (id.empty() || (part != "picture" && part != "card")) {
+    if (id.empty()) {
+      return std::nullopt;
+    }
+    // The part is one of a few names, each with its own ending: nothing of the device's
+    // wording goes into the file's name.
+    const char *ending = nullptr;
+    for (const auto &known : PARTS) {
+      if (part == known.name) {
+        ending = known.ending;
+      }
+    }
+    if (part != "picture" && !ending) {
       return std::nullopt;
     }
     for (const auto &place : read(dir)) {
@@ -138,9 +187,19 @@ namespace places {
       if (part == "picture") {
         return place.picture;
       }
-      return place.card ? std::optional {card_of(place.picture)} : std::nullopt;
+      const auto file = part_of(place.picture, ending);
+      std::error_code ec;
+      if (!fs::is_regular_file(file, ec) || ec) {
+        return std::nullopt;
+      }
+      const auto bytes = fs::file_size(file, ec);
+      return ec || bytes == 0 || bytes > MAX_BYTES ? std::nullopt : std::optional {file};
     }
     return std::nullopt;
+  }
+
+  bool is_picture(const fs::path &file) {
+    return content_type(file).starts_with("image/");
   }
 
   std::string content_type(const fs::path &file) {
@@ -158,6 +217,12 @@ namespace places {
     }
     if (ending == ".heic" || ending == ".heif") {
       return "image/heic";
+    }
+    if (ending == ".mp4") {
+      return "video/mp4";
+    }
+    if (ending == ".json") {
+      return "application/json";
     }
     return {};
   }

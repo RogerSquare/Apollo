@@ -585,21 +585,26 @@ lists that folder and fetches from it. `src/places.{h,cpp}`, handlers in `src/nv
   host, running as the system, can read. `places_dir = D:\Somewhere` in the settings file moves
   it. The default folder is made the first time a device asks for the list.
 - **A place** is one picture file directly in the folder (`.jpg`, `.jpeg`, `.png`, `.heic`,
-  `.heif`), up to 512 MB: `Crypt room.jpg`. A small picture for the headset's list may sit beside
-  it as `Crypt room.card.jpg`. Folders inside the folder, names starting with a dot and every
-  other kind of file are not offered.
+  `.heif`), up to 512 MB: `Crypt room.jpg`. Folders inside the folder, names starting with a dot
+  and every other kind of file are not offered.
+- **Its parts** sit beside it, named after it: `Crypt room.card.jpg` (a small picture for the
+  headset's list, part `card`), `Crypt room.depth.png` (how far away everything is, `depth`),
+  `Crypt room.motion.mp4` (a looping film of what moves, `motion`) and `Crypt room.motion.json`
+  (where each part of the film belongs, `motion-map`).
 - `GET /places` answers `{"folder":"...","places":[{"id":"Crypt room.jpg","name":"Crypt room",
-  "bytes":15546699,"modified":1766690000,"card":true}]}`, by name.
-- `GET /places/file?id=Crypt%20room.jpg&part=picture` answers the file; `part=card` the small
-  picture. `id` is looked up in the list and never joined to a path, so nothing outside the
-  folder can be asked for (`tests/unit/test_places.cpp`).
+  "bytes":15546699,"modified":1766690000,"card":true,"parts":{"depth":{"bytes":2738643,
+  "modified":1766690000}}}]}`, by name. (A depth picture is itself a picture, so it is also
+  listed as a place: app builds from before parts were listed find it by its name.)
+- `GET /places/file?id=Crypt%20room.jpg&part=picture` answers the file; `part=card`, `depth`,
+  `motion` or `motion-map` that part. `id` is looked up in the list and `part` in the few names
+  above; neither is joined to a path, so nothing outside the folder can be asked for
+  (`tests/unit/test_places.cpp`).
 - **Who may ask**: a paired device with the right to list this PC's games. Nothing is sent
   anywhere unasked.
 - The headset app's capture tools put a finished place there
   (`tools/environments/publish_place.py` in the app's repository).
 
-Not there: a setting for the folder in the web console, and anything but single pictures
-(depth, motion and sound are planned for places and would make a place a folder of files).
+Not there: a setting for the folder in the web console, and sound for a place.
 
 ## Tests
 

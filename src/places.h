@@ -6,10 +6,17 @@
  * the PC (captured from a game, say), and this is how they get to the headset: the PC's owner
  * puts them in one folder, and a paired device may list that folder and fetch from it.
  *
- * A place is one picture file directly in the folder: `Crypt room.jpg`. A small picture for
- * lists may sit beside it: `Crypt room.card.jpg`. Nothing else in the folder is offered, and
- * nothing outside it can be asked for: a device names a place by the name the list gave it,
- * and that name is looked up in the list, never joined to a path.
+ * A place is one picture file directly in the folder: `Crypt room.jpg`. Beside it may sit its
+ * parts, each named after it:
+ *
+ *   `Crypt room.card.jpg`      a small picture for lists                        ("card")
+ *   `Crypt room.depth.png`     how far away everything in the picture is        ("depth")
+ *   `Crypt room.motion.mp4`    a looping film of what moves in the place        ("motion")
+ *   `Crypt room.motion.json`   where each part of that film belongs             ("motion-map")
+ *
+ * Nothing else in the folder is offered, and nothing outside it can be asked for: a device
+ * names a place by the name the list gave it and a part by one of the names above, and both
+ * are looked up, never joined to a path.
  */
 #pragma once
 
@@ -38,19 +45,25 @@ namespace places {
   /**
    * @brief What a folder offers.
    * @return `{"folder":"...","places":[{"id":"Crypt room.jpg","name":"Crypt room",
-   * "bytes":15546699,"modified":1766690000,"card":true}]}`, by name. `modified` is in seconds
-   * since 1970. A folder that is not there offers nothing.
+   * "bytes":15546699,"modified":1766690000,"card":true,
+   * "parts":{"card":{"bytes":23959,"modified":1766690000},"depth":{...}}}]}`, by name.
+   * `modified` is in seconds since 1970. A folder that is not there offers nothing.
    */
   nlohmann::json list(const std::filesystem::path &dir);
 
   /**
    * @brief The file behind one of a folder's places.
    * @param id The place's `id` from the list.
-   * @param part "picture", or "card" for its small picture.
+   * @param part "picture", or the name of one of its parts ("card", "depth", "motion",
+   * "motion-map").
    * @return Nothing if the folder has no such place, or the place no such part.
    */
   std::optional<std::filesystem::path> file(const std::filesystem::path &dir, const std::string &id, const std::string &part);
 
-  /// "image/jpeg" and the like for a file that can be a place's picture; empty for any other.
+  /// "image/jpeg" and the like for a file that can be a place's picture or one of its parts;
+  /// empty for any other.
   std::string content_type(const std::filesystem::path &file);
+
+  /// Whether a file can be a place's picture, going by its ending.
+  bool is_picture(const std::filesystem::path &file);
 }  // namespace places
