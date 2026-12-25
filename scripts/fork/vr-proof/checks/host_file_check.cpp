@@ -300,6 +300,47 @@ int main() {
         expect(std::string(pythia::HeadsetName(0, "Own name")) == "Own name" && std::string(pythia::HeadsetName(-1, "Own name")) == "Own name",
                "with the controllers as themselves, or nothing said, it keeps its own name");
 
+        // Which samples of a hand's place are believed.
+        {
+            pythia::Steady steady;
+            const long long frame = 11'111'111;
+            long long at = 1'000'000'000;
+            double x = 0;
+            int kept = 0;
+            // A hand moving at half a metre a second, with every tenth sample ten centimetres off.
+            for (int i = 0; i < 100; i++, at += frame) {
+                x += 0.5 * frame / 1e9;
+                const bool off = i > 5 && i % 10 == 0;
+                kept += !steady.Believes(at, {off ? x + 0.10 : x, 1, 0}, {0, 0, 0, 1});
+            }
+            expect(kept == 9 && steady.notBelieved == 9, "a sample that jumps away and comes back is not believed, and the rest are");
+            expect(steady.furthest > 0.09 && steady.furthest < 0.11, "and how far off the furthest was is kept for the log");
+            // The hand really goes somewhere else: believed once it has stayed there.
+            int waited = 0;
+            for (int i = 0; i < 10; i++, at += frame) {
+                if (!steady.Believes(at, {x + 0.5, 1, 0}, {0, 0, 0, 1})) waited++;
+            }
+            expect(waited == 5, "a hand that really is somewhere else is believed after five samples");
+            // A turn of forty degrees in one sample is not believed; a quick flick of the wrist is.
+            pythia::Steady turning;
+            turning.Believes(at, {0, 1, 0}, {0, 0, 0, 1});
+            expect(!turning.Believes(at + frame, {0, 1, 0}, {0, 0.342, 0, 0.940}), "a turn of forty degrees in one sample is not believed");
+            pythia::Steady flicking;
+            flicking.Believes(at, {0, 1, 0}, {0, 0, 0, 1});
+            expect(flicking.Believes(at + frame, {0, 1, 0}, {0, 0.139, 0, 0.990}), "a flick of sixteen degrees in one sample is");
+            // A fast hand (four metres a second) with one sample off: only that one is kept back.
+            pythia::Steady fast;
+            int held = 0;
+            double place = 0;
+            for (int i = 0; i < 40; i++) {
+                place += 4.0 * frame / 1e9;
+                held += !fast.Believes(at + i * frame, {i == 20 ? place + 0.15 : place, 1, 0}, {0, 0, 0, 1});
+            }
+            expect(held == 1, "a fast hand loses the one sample that was off and no other");
+            // Seen again after a while: believed at once.
+            expect(steady.Believes(at + 400'000'000, {3, 1, 0}, {0, 0, 0, 1}), "a hand seen again after a while is believed at once");
+        }
+
         // One store for each hand.
         pythia::FingersOf(0).curl[1] = 0.25f;
         pythia::FingersOf(1).curl[1] = 0.75f;

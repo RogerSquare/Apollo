@@ -647,7 +647,7 @@ index a30f479..ce321f0 100644
  } // namespace
  
 diff --git a/driver_cloudxr/HandDriver.cpp b/driver_cloudxr/HandDriver.cpp
-index 7d16c66..677b63f 100644
+index 7d16c66..5f88361 100644
 --- a/driver_cloudxr/HandDriver.cpp
 +++ b/driver_cloudxr/HandDriver.cpp
 @@ -21,8 +21,16 @@
@@ -667,7 +667,7 @@ index 7d16c66..677b63f 100644
  #include "Tracing.h"
  #include "Utilities.h"
  
-@@ -72,6 +80,18 @@ namespace {
+@@ -72,6 +80,19 @@ namespace {
          ComponentIndexPinch,
          ComponentGrip,
          ComponentMenu,
@@ -683,10 +683,11 @@ index 7d16c66..677b63f 100644
 +        // Pythia: the press of the pinch and of the grip, for a game that binds the press and not the pull.
 +        ComponentIndexPinchClick,
 +        ComponentGripClick,
++        ComponentPinkyPinchClick,
  
          ComponentCount,
      };
-@@ -122,8 +142,18 @@ namespace {
+@@ -122,8 +143,18 @@ namespace {
              vr::VRProperties()->SetStringProperty(container, vr::Prop_TrackingSystemName_String, "vrlink");
  
              vr::VRProperties()->SetStringProperty(container, vr::Prop_ManufacturerName_String, "Hand Tracking");
@@ -707,7 +708,7 @@ index 7d16c66..677b63f 100644
              vr::VRProperties()->SetStringProperty(container,
                                                    vr::Prop_ModelNumber_String,
                                                    isLeft ? "VRLink Hand Tracker (Left Hand)"
-@@ -131,7 +161,9 @@ namespace {
+@@ -131,7 +162,9 @@ namespace {
              vr::VRProperties()->SetStringProperty(container, vr::Prop_SerialNumber_String, GetSerialNumber());
              vr::VRProperties()->SetStringProperty(container,
                                                    vr::Prop_InputProfilePath_String,
@@ -718,7 +719,7 @@ index 7d16c66..677b63f 100644
              vr::VRProperties()->SetBoolProperty(container, vr::Prop_DeviceHasNoIMU_Bool, true);
  
              vr::VRProperties()->SetStringProperty(
-@@ -169,6 +201,46 @@ namespace {
+@@ -169,6 +202,48 @@ namespace {
                  vr::VRDriverInput()->CreateBooleanComponent(
                      container, "/input/system/click", &m_components[ComponentMenu]);
              }
@@ -761,11 +762,13 @@ index 7d16c66..677b63f 100644
 +                    container, "/input/index_pinch/click", &m_components[ComponentIndexPinchClick]);
 +                vr::VRDriverInput()->CreateBooleanComponent(
 +                    container, "/input/grip/click", &m_components[ComponentGripClick]);
++                vr::VRDriverInput()->CreateBooleanComponent(
++                    container, "/input/pinky_pinch/click", &m_components[ComponentPinkyPinchClick]);
 +            }
  
              // Initialize the OpenXR hand joints tracker.
              {
-@@ -191,6 +263,16 @@ namespace {
+@@ -191,6 +266,16 @@ namespace {
                      createInfo.hand = XR_HAND_RIGHT_EXT;
                      CHECK_XRCMD(xrCreateHandTrackerEXT(
                          m_session.Get(), &createInfo, m_otherHandTracker.Put(xrDestroyHandTrackerEXT)));
@@ -782,7 +785,32 @@ index 7d16c66..677b63f 100644
                  }
              }
  
-@@ -420,6 +502,60 @@ namespace {
+@@ -390,6 +475,24 @@ namespace {
+                                         TLArg((int)joints[k_TrackedJoint].locationFlags, "LocationFlags"),
+                                         TLArg(xr::ToString(joints[k_TrackedJoint].pose).c_str(), "TrackedJointPose"));
+ 
++                // Pythia: a sample that jumps away from where the hand was going is not believed; the last
++                // believed one is shown again, joints and all (PythiaHost.h, Steady).
++                bool believed = true;
++                if (Pose::IsPoseValid(joints[k_TrackedJoint].locationFlags)) {
++                    const auto& wrist = joints[k_TrackedJoint].pose;
++                    believed = m_steady.Believes(time,
++                                                 {wrist.position.x, wrist.position.y, wrist.position.z},
++                                                 {wrist.orientation.x, wrist.orientation.y, wrist.orientation.z, wrist.orientation.w});
++                    if (believed) {
++                        memcpy(m_believedJoints, joints, sizeof(joints));
++                        memcpy(m_believedVelocities, velocities, sizeof(velocities));
++                        m_hasBelieved = true;
++                    } else if (m_hasBelieved) {
++                        memcpy(joints, m_believedJoints, sizeof(joints));
++                        memcpy(velocities, m_believedVelocities, sizeof(velocities));
++                    }
++                }
++
+                 // Update the root pose. When the hand yields to the controller, report it as disconnected, so that
+                 // SteamVR gives the hand role to the controller.
+                 m_isActive = locations.isActive;
+@@ -420,6 +523,64 @@ namespace {
                          pose.vecAngularVelocity[2] = velocity.angularVelocity.z;
                      }
  
@@ -804,12 +832,16 @@ index 7d16c66..677b63f 100644
 +                        } else if (time - m_tallySince > 10'000'000'000) {
 +                            const pythia::Motion::Tally tally = m_motion.TakeTally();
 +                            m_tallySince = time;
-+                            if (!m_isYieldingToController && (tally.jumps || tally.gaps)) {
++                            if (!m_isYieldingToController && (tally.jumps || tally.gaps || m_steady.notBelieved)) {
 +                                DriverLog("Pythia: %s hand's place in the last ten seconds: %d poses, jumped %d times, "
-+                                          "stopped coming %d times (%d ms at the longest)",
++                                          "stopped coming %d times (%d ms at the longest); %d samples not believed "
++                                          "(the furthest %d cm off)",
 +                                          isLeft ? "left" : "right", tally.poses, tally.jumps, tally.gaps,
-+                                          (int)(tally.longestGap * 1000));
++                                          (int)(tally.longestGap * 1000), m_steady.notBelieved,
++                                          (int)(m_steady.furthest * 100 + 0.5));
 +                            }
++                            m_steady.notBelieved = 0;
++                            m_steady.furthest = 0;
 +                        }
 +                        const bool given = (velocity.velocityFlags & XR_SPACE_VELOCITY_LINEAR_VALID_BIT) != 0;
 +                        const double givenSpeed =
@@ -843,7 +875,7 @@ index 7d16c66..677b63f 100644
                      DirectX::XMVECTOR position, orientation, scale;
                      DirectX::XMMatrixDecompose(&scale, &orientation, &position, m_poseOffset);
                      pose.vecDriverFromHeadTranslation[0] = DirectX::XMVectorGetX(position);
-@@ -440,10 +576,85 @@ namespace {
+@@ -440,10 +601,85 @@ namespace {
                          pose.result = vr::TrackingResult_Running_OK;
                      }
                  }
@@ -930,7 +962,7 @@ index 7d16c66..677b63f 100644
                      using namespace DirectX;
  
                      vr::VRBoneTransform_t transforms[BoneCount]{};
-@@ -561,6 +772,129 @@ namespace {
+@@ -561,6 +797,129 @@ namespace {
                          StorePose(transforms[i], openvrPose);
                      }
  
@@ -1060,7 +1092,7 @@ index 7d16c66..677b63f 100644
                      vr::VRDriverInput()->UpdateSkeletonComponent(m_components[ComponentSkeleton],
                                                                   vr::VRSkeletalMotionRange_WithController,
                                                                   transforms,
-@@ -582,11 +916,18 @@ namespace {
+@@ -582,11 +941,18 @@ namespace {
                      }
  
                      XrHandJointLocationEXT otherJoints[XR_HAND_JOINT_COUNT_EXT] = {};
@@ -1081,7 +1113,7 @@ index 7d16c66..677b63f 100644
                      }
                      ProcessHandGestures(time, joints, otherJoints, runtimePinch);
                  }
-@@ -605,14 +946,58 @@ namespace {
+@@ -605,14 +971,59 @@ namespace {
                                     TLArg(isLeft ? "Left" : "Right", "Role"),
                                     TLArg(time, "Time"));
  
@@ -1131,7 +1163,8 @@ index 7d16c66..677b63f 100644
 +                    vr::VRDriverInput()->UpdateBooleanComponent(m_components[ComponentStickTouch], false, 0.0);
 +                    vr::VRDriverInput()->UpdateBooleanComponent(m_components[ComponentIndexPinchClick], false, 0.0);
 +                    vr::VRDriverInput()->UpdateBooleanComponent(m_components[ComponentGripClick], false, 0.0);
-+                    m_pinchPressed = m_gripPressed = false;
++                    vr::VRDriverInput()->UpdateBooleanComponent(m_components[ComponentPinkyPinchClick], false, 0.0);
++                    m_pinchPressed = m_gripPressed = m_pinkyPressed = false;
 +                }
                  if (isLeft) {
                      vr::VRDriverInput()->UpdateBooleanComponent(m_components[ComponentMenu], false, 0.0);
@@ -1141,7 +1174,7 @@ index 7d16c66..677b63f 100644
                  const auto updateAnalog = [&](Component index) {
                      if (m_actions[index].Get() == XR_NULL_HANDLE) {
                          return false;
-@@ -631,14 +1016,45 @@ namespace {
+@@ -631,14 +1042,69 @@ namespace {
                      }
  
                      vr ::VRDriverInput()->UpdateScalarComponent(m_components[index], state.currentState, 0.0);
@@ -1169,11 +1202,35 @@ index 7d16c66..677b63f 100644
 +                }
 +                // Pythia: the press of each, made from how far it is closed (PythiaHost.h, Pressed).
 +                if (m_ownProfile) {
++                    const bool pinchWas = m_pinchPressed;
++                    const bool gripWas = m_gripPressed;
 +                    m_pinchPressed = pythia::Pressed(pinch, m_pinchPressed);
 +                    m_gripPressed = pythia::Pressed(grip, m_gripPressed);
++                    // And every half minute the hand did either, how far and how often: to hold against
++                    // "nothing triggers when I do the pinch".
++                    m_pinchMost = std::max(m_pinchMost, pinch);
++                    m_gripMost = std::max(m_gripMost, grip);
++                    m_pinchPresses += m_pinchPressed && !pinchWas;
++                    m_gripPresses += m_gripPressed && !gripWas;
++                    if (!m_pressesSince) {
++                        m_pressesSince = time;
++                    } else if (time - m_pressesSince > 30'000'000'000) {
++                        if (m_pinchMost > 0.3f || m_gripMost > 0.3f) {
++                            DriverLog("Pythia: %s hand in the last half minute: pinch closed to %.2f and pressed %d "
++                                      "times, grip closed to %.2f and pressed %d times",
++                                      isLeft ? "left" : "right", m_pinchMost, m_pinchPresses, m_gripMost, m_gripPresses);
++                        }
++                        m_pinchMost = m_gripMost = 0;
++                        m_pinchPresses = m_gripPresses = 0;
++                        m_pressesSince = time;
++                    }
 +                    vr::VRDriverInput()->UpdateBooleanComponent(
 +                        m_components[ComponentIndexPinchClick], m_pinchPressed, 0.0);
 +                    vr::VRDriverInput()->UpdateBooleanComponent(m_components[ComponentGripClick], m_gripPressed, 0.0);
++                    // The little finger's pinch, a game's B or Y button, the same way.
++                    m_pinkyPressed = pythia::Pressed(m_pinkyPinch, m_pinkyPressed);
++                    vr::VRDriverInput()->UpdateBooleanComponent(
++                        m_components[ComponentPinkyPinchClick], m_pinkyPressed, 0.0);
 +                }
 +                vr::VRDriverInput()->UpdateScalarComponent(m_components[ComponentMiddlePinch], m_middlePinch, 0.0);
 +                vr::VRDriverInput()->UpdateScalarComponent(m_components[ComponentRingPinch], m_ringPinch, 0.0);
@@ -1189,7 +1246,7 @@ index 7d16c66..677b63f 100644
                  if (isLeft) {
                      vr::VRDriverInput()->UpdateBooleanComponent(m_components[ComponentMenu], m_indexPalmTouch, 0.0);
                  }
-@@ -706,6 +1122,203 @@ namespace {
+@@ -706,6 +1172,203 @@ namespace {
                  m_indexPinch = std::max(pinch, m_indexPinch - maxDrop);
              }
  
@@ -1393,7 +1450,7 @@ index 7d16c66..677b63f 100644
              if (isLeft && m_useMenuGesture) {
                  // Tap the palm of one hand with the index of the other hand.
                  static constexpr float k_PressThreshold = 0.75f;           // About 1.25cm.
-@@ -759,6 +1372,14 @@ namespace {
+@@ -759,6 +1422,14 @@ namespace {
  
          void ResetHandGestures() {
              m_indexPinch = 0.f;
@@ -1408,7 +1465,7 @@ index 7d16c66..677b63f 100644
              m_indexPalmTouch = false;
              m_isPalmTapLatched = false;
              m_palmTouchStartTime = 0;
-@@ -797,7 +1418,330 @@ namespace {
+@@ -797,7 +1468,341 @@ namespace {
          bool m_isActive = false;
          bool m_isYieldingToController = false;
  
@@ -1699,6 +1756,17 @@ index 7d16c66..677b63f 100644
 +        XrTime m_tallySince = 0;
 +        bool m_pinchPressed = false;
 +        bool m_gripPressed = false;
++        bool m_pinkyPressed = false;
++        float m_pinchMost = 0;
++        float m_gripMost = 0;
++        int m_pinchPresses = 0;
++        int m_gripPresses = 0;
++        XrTime m_pressesSince = 0;
++        // Pythia: the last sample of the hand that was believed (PythiaHost.h, Steady).
++        pythia::Steady m_steady;
++        XrHandJointLocationEXT m_believedJoints[XR_HAND_JOINT_COUNT_EXT] = {};
++        XrHandJointVelocityEXT m_believedVelocities[XR_HAND_JOINT_COUNT_EXT] = {};
++        bool m_hasBelieved = false;
 +        pythia::SpeedSource m_speedSource;
 +        bool m_saidOwnSpeed = false;
 +        bool m_hasSaidSpeed = false;
@@ -1991,10 +2059,10 @@ index 1748129..03717fc 100644
          XrFrameState m_frameState = {XR_TYPE_FRAME_STATE};
 diff --git a/driver_cloudxr/PythiaHost.h b/driver_cloudxr/PythiaHost.h
 new file mode 100644
-index 0000000..85027d5
+index 0000000..3f2ec7c
 --- /dev/null
 +++ b/driver_cloudxr/PythiaHost.h
-@@ -0,0 +1,524 @@
+@@ -0,0 +1,608 @@
 +// Pythia: what Pythia Host tells this driver, for the parts of it that are not a hand.
 +//
 +// Pythia Host keeps a small text file of name=value lines for the driver while a game runs. Its place is
@@ -2417,6 +2485,90 @@ index 0000000..85027d5
 +        const double closed = (1.05 - tipToIndexKnuckle / palmWidth) / 0.5;
 +        return (float)(closed < 0 ? 0 : closed > 1 ? 1 : closed);
 +    }
++
++    // Which samples of a bare hand's place are believed.
++    //
++    // With the headset's controllers switched on, the hand's place as the stream brings it jumps: the
++    // owner's DeoVR session of 2026-12-25 had 14 to 27 jumps in every ten seconds on each hand ("they are
++    // spazzing"), while the headset's own hand tracking, counted by Pythia there in the same seconds, had
++    // every one of ninety updates a second tracked. So a sample that lands away from where the hand was
++    // going is not believed, and the last believed one is kept, for up to five samples running; after
++    // that the hand really is somewhere else.
++    //
++    // How far off is too far: 3.5 cm, and what a hand can add by its own acceleration since the last
++    // believed sample (taken as 50 m/s2, so 0.3 cm after one frame and 7.5 cm after five). Where its speed
++    // is not known yet (the first sample, or the first somewhere else), anything a hand could have reached
++    // at ten metres a second. For its turn: ten degrees, and 900 degrees a second since.
++    class Steady {
++      public:
++        using Vec = Motion::Vec;
++        using Quat = Motion::Quat;
++
++        // True when the sample is to be shown; false when the last believed one is to be kept.
++        bool Believes(long long time, const Vec& position, const Quat& orientation) {
++            const double since = m_has ? (time - m_time) / 1e9 : 0;
++            if (!m_has || since <= 0 || since > 0.15) {
++                Take(time, position, orientation, {}, false);
++                return true;
++            }
++            const Vec expected = {m_position.x + m_speed.x * since,
++                                  m_position.y + m_speed.y * since,
++                                  m_position.z + m_speed.z * since};
++            const Vec off = {position.x - expected.x, position.y - expected.y, position.z - expected.z};
++            const double dot = orientation.x * m_orientation.x + orientation.y * m_orientation.y +
++                               orientation.z * m_orientation.z + orientation.w * m_orientation.w;
++            const double turned = 2 * std::acos(std::min(1.0, std::abs(dot))) * 57.29578;
++            const bool away = off.Length() > 0.035 + (m_knowsSpeed ? 25 * since * since : 10 * since);
++            const bool twisted = turned > 10 + 900 * since;
++            if ((away || twisted) && m_kept < 5) {
++                m_kept++;
++                notBelieved++;
++                furthest = std::max(furthest, off.Length());
++                return false;
++            }
++            if (away || twisted) {
++                // Not believed five times and still there: the hand is somewhere else, and nothing is known
++                // yet of how fast it goes there. (The way here is not a speed.)
++                Take(time, position, orientation, {}, false);
++                return true;
++            }
++            // Its speed, from believed sample to believed sample: as measured the first time, and evened
++            // out from then on.
++            const Vec now = {(position.x - m_position.x) / since,
++                             (position.y - m_position.y) / since,
++                             (position.z - m_position.z) / since};
++            const double weight = m_knowsSpeed ? 0.4 : 1.0;
++            Take(time, position, orientation,
++                 {m_speed.x + (now.x - m_speed.x) * weight,
++                  m_speed.y + (now.y - m_speed.y) * weight,
++                  m_speed.z + (now.z - m_speed.z) * weight},
++                 true);
++            return true;
++        }
++
++        // For the log: how many samples were not believed, and the furthest one was off, in metres.
++        int notBelieved = 0;
++        double furthest = 0;
++
++      private:
++        void Take(long long time, const Vec& position, const Quat& orientation, const Vec& speed, bool knowsSpeed) {
++            m_time = time;
++            m_position = position;
++            m_orientation = orientation;
++            m_speed = speed;
++            m_knowsSpeed = knowsSpeed;
++            m_kept = 0;
++            m_has = true;
++        }
++
++        bool m_has = false;
++        long long m_time = 0;
++        Vec m_position;
++        Quat m_orientation;
++        Vec m_speed;
++        bool m_knowsSpeed = false;
++        int m_kept = 0;
++    };
 +
 +    // What the headset says it is, to a game that asks for its name.
 +    //

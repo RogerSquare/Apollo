@@ -18,7 +18,7 @@
     "/input/index_pinch": { "type": "trigger", "binding_image_point": [15, 25], "click": true, "value": true, "order": 1 },
     "/input/middle_pinch": { "type": "trigger", "binding_image_point": [35, 6], "value": true, "order": 1 },
     "/input/ring_pinch": { "type": "trigger", "binding_image_point": [47, 8], "value": true, "order": 1 },
-    "/input/pinky_pinch": { "type": "trigger", "binding_image_point": [57, 15], "value": true, "order": 3 },
+    "/input/pinky_pinch": { "type": "trigger", "binding_image_point": [57, 15], "click": true, "value": true, "order": 3 },
     "/input/grip": { "type": "trigger", "binding_image_point": [45, 50], "click": true, "value": true, "order": 3 },
     "/input/thumbstick": { "type": "joystick", "binding_image_point": [30, 40], "click": true, "touch": true, "order": 2 },
     "/input/system": { "type": "button", "side": "left", "binding_image_point": [72, 39], "click": true, "order": 0 },

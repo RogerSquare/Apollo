@@ -209,6 +209,27 @@ And a bare hand that plays as a Touch controller had no press either: `/input/in
 button::click"). The hand's profile and driver now have a press for both, made from how far each is
 closed.
 
+With that, DeoVR took the controllers (2026-12-25, 02:04). Bare hands in it did not work: "they are
+spazzing and nothing triggers when I do the pinch". Two separate things, both in the logs:
+
+- The hand's place as the stream brings it jumps while the headset's controllers are switched on: 14
+  to 27 jumps in every ten seconds on each hand, by the driver's own count, in the very seconds in
+  which Pythia on the headset counted ninety hand-tracking updates a second, every one tracked. So
+  the tracking is sound and the stream's copy of it is not (NVIDIA's release notes speak of the same,
+  "hand-tracking stability when controllers or styli are connected"). The hand driver now does not
+  believe a sample that lands away from where the hand was going, and shows the last believed one
+  again, joints and all, for up to five samples (`Steady` in `PythiaHost.h`). The ten-second line says
+  how many were not believed and how far off the furthest was.
+- SteamVR threw out DeoVR's binding of the trigger's press for the hand, also after the hand had a
+  press: "Invalid input type button::click for path (/user/hand/right/input/trigger)". The path named
+  is the Touch controller's, so the hand's remapping had not been applied to it. That remapping listed
+  its pairs as "autoremappings"; the controllers' own remapping, which DeoVR's same binding goes through
+  without complaint, lists them outright with `parameters_mode: copy`. The hand's now does the same
+  (`hand-profile/pythia_hand_remapping.json`), and the little finger's pinch has a press as well. Every
+  half minute a hand pinched or gripped, the log says how far and how often it pressed.
+
+Not tried: bare hands with the controllers switched off, which would say whether the jumps are theirs.
+
 The same session showed CloudXR gives these controllers no velocity (the log's "speed is worked out
 here: CloudXR gives none"), and three readings of 12 m/s and over, which no hand does: a pose that
 jumps for one frame is no longer read as speed.
