@@ -145,8 +145,21 @@ a pulled trigger has no finger on it. `build.ps1` reads the open hand from the S
 (`open_hand_pose`, from `resources\anims\hand_right_poses.glb`); `controller_fingers` 0 switches the
 skeleton off. The log says on each side whether the fingers follow the hand or the buttons.
 
-`checks\host_file_check.cpp` tries the file's reading, the working-out of speed and the finger
-measures without SteamVR (how to build it is at its top).
+The first session with it (Half-Life: Alyx, 2026-12-24) showed that the runtime gives no hand joints
+for a hand that holds a controller: twenty minutes of "the hand is not seen", so the fingers followed
+the trigger and grip alone. The headset itself goes on seeing that hand. So the driver also opens the
+runtime's data channel (`XR_NV_opaque_data_channel`, under the sixteen bytes `k_HeadsetChannel`) and
+reads what Pythia on the headset sends over it: 'P' 'F', a version, which hands it sees, and five
+bytes a hand for how far each finger is closed. Those come first, the runtime's own hand tracking
+second, the buttons last; the log says which ("the hand as the headset's app sees it"), and when the
+line opens and closes.
+
+The same session showed CloudXR gives these controllers no velocity (the log's "speed is worked out
+here: CloudXR gives none"), and three readings of 12 m/s and over, which no hand does: a pose that
+jumps for one frame is no longer read as speed.
+
+`checks\host_file_check.cpp` tries the file's reading, the working-out of speed, the finger measures
+and the headset's message without SteamVR (how to build it is at its top).
 
 Not yet seen with real controllers (2026-12-24): whether a Vision Pro sends them through Apple's
 streaming session to CloudXR, where a game then draws them, and vibration. Upstream notes that
