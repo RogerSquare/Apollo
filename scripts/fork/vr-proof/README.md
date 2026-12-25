@@ -133,8 +133,20 @@ controllers and for a bare hand's wrist alike. The log says which is in use on e
 (`controller's speed is taken from CloudXR` / `worked out here`), and the fastest a controller went
 and turned in any five seconds it went over 1.5 m/s.
 
-`checks\host_file_check.cpp` tries the file's reading and the working-out of speed without SteamVR
-(how to build it is at its top).
+A game that draws hands asks SteamVR for a hand skeleton, and Valve's own controllers, which sense
+each finger, give one. Upstream's profile for the headset's controllers has a place for one and
+nothing fills it. The patch does: the hand that holds a controller is given as SteamVR itself poses a
+hand on a Touch, with each finger turned from SteamVR's open hand toward that pose by how far the
+wearer's own finger is closed. The hand driver measures that from the joints it already tracks (a
+fingertip's distance from its knuckle against the finger's length; the thumb by its reach from the
+index knuckle against the palm's width). With the hand out of the cameras' sight the trigger, the
+grip and the touch of stick and buttons say what they can, and they overrule tracking where it says
+a pulled trigger has no finger on it. `build.ps1` reads the open hand from the SteamVR on the PC
+(`open_hand_pose`, from `resources\anims\hand_right_poses.glb`); `controller_fingers` 0 switches the
+skeleton off. The log says on each side whether the fingers follow the hand or the buttons.
+
+`checks\host_file_check.cpp` tries the file's reading, the working-out of speed and the finger
+measures without SteamVR (how to build it is at its top).
 
 Not yet seen with real controllers (2026-12-24): whether a Vision Pro sends them through Apple's
 streaming session to CloudXR, where a game then draws them, and vibration. Upstream notes that

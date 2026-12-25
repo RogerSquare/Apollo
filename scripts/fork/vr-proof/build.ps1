@@ -408,6 +408,56 @@ function Get-TouchHandPose {
     return @{ Wrist = $wrist; Rest = $restWords; Trigger = (& $asDriver $trigger); TriggerPose = $trigger; Poses = $poses }
 }
 
+# SteamVR's own open hand, every finger held straight, as one line of text like the poses above: 31 bones
+# x 7 numbers (x y z, then the turn as x y z w). The driver shows a game the hand that holds one of the
+# headset's controllers with each finger somewhere between this and the hand on a Touch. Only the fingers'
+# turns are used from it, each given relative to the bone before, so nothing is turned round here as it is
+# for the bones that hang from the root above. Nothing when the file is not there or not what is expected.
+function Get-OpenHandPose {
+    $pathsFile = Join-Path $env:LOCALAPPDATA "openvr\openvrpaths.vrpath"
+    if (-not (Test-Path $pathsFile)) { return $null }
+    $runtime = @((Get-Content $pathsFile -Raw | ConvertFrom-Json).runtime)[0]
+    if (-not $runtime) { return $null }
+    $file = Join-Path $runtime "resources\anims\hand_right_poses.glb"
+    if (-not (Test-Path $file)) { return $null }
+    $bytes = [IO.File]::ReadAllBytes($file)
+    if ($bytes.Length -lt 28 -or [Text.Encoding]::ASCII.GetString($bytes, 0, 4) -ne "glTF") { return $null }
+    $jsonLength = [BitConverter]::ToUInt32($bytes, 12)
+    $doc = [Text.Encoding]::UTF8.GetString($bytes, 20, $jsonLength) | ConvertFrom-Json
+    $binary = 20 + $jsonLength + 8
+
+    $nodes = @($doc.nodes)
+    $root = -1
+    for ($i = 0; $i -lt $nodes.Count; $i++) { if ($nodes[$i].name -eq "REF:Root") { $root = $i } }
+    $animation = @($doc.animations)[0]
+    if ($root -lt 0 -or $nodes.Count -lt $root + 31 -or -not $animation) { return $null }
+    if ($nodes[$root + 1].name -ne "REF:wrist_r" -or $nodes[$root + 6].name -notlike "REF:finger_index_*") { return $null }
+
+    $samplers = @($animation.samplers); $accessors = @($doc.accessors); $views = @($doc.bufferViews)
+    $track = @{}
+    foreach ($channel in @($animation.channels)) {
+        $accessor = $accessors[$samplers[$channel.sampler].output]
+        $view = $views[$accessor.bufferView]
+        $track["$($channel.target.node) $($channel.target.path)"] = $binary + [int]$view.byteOffset + [int]$accessor.byteOffset
+    }
+
+    # The first pose in the file is the open hand (checked when this was written: each fingertip as far from
+    # its knuckle as the finger is long).
+    $words = New-Object 'System.Collections.Generic.List[string]'
+    for ($b = 0; $b -le 30; $b++) {
+        $node = $root + $b
+        $v = New-Object 'double[]' 7
+        $v[6] = 1
+        $t = $track["$node translation"]; $r = $track["$node rotation"]
+        if ($t) { for ($k = 0; $k -lt 3; $k++) { $v[$k] = [BitConverter]::ToSingle($bytes, $t + 4 * $k) } }
+        elseif ($nodes[$node].translation) { for ($k = 0; $k -lt 3; $k++) { $v[$k] = 100 * [double]@($nodes[$node].translation)[$k] } }
+        if ($r) { for ($k = 0; $k -lt 4; $k++) { $v[3 + $k] = [BitConverter]::ToSingle($bytes, $r + 4 * $k) } }
+        elseif ($nodes[$node].rotation) { for ($k = 0; $k -lt 4; $k++) { $v[3 + $k] = [double]@($nodes[$node].rotation)[$k] } }
+        foreach ($number in $v) { $words.Add(([double]$number).ToString("0.00000", [Globalization.CultureInfo]::InvariantCulture)) }
+    }
+    return ($words -join " ")
+}
+
 # A controller profile of our own for a bare hand, put beside the driver's other profiles. SteamLink's hand
 # profile, which the driver uses otherwise, has no thumbstick. Ours (hand-profile\ beside this script) adds
 # one and maps it onto the controllers games know. A profile also needs two binding files, one for SteamVR's
@@ -474,6 +524,11 @@ if ($HandTracking) {
         foreach ($name in $pose.Wrist.Keys) { $added += ",`r`n    `"touch_wrist_$name`": $($pose.Wrist[$name])" }
         $added += ",`r`n    `"touch_hand_pose`": `"$($pose.Rest)`",`r`n    `"touch_hand_trigger`": `"$($pose.Trigger)`""
         $added += ",`r`n    `"hand_skeleton`": 1"
+        # The hand that holds one of the headset's controllers, finger by finger: the hand on a Touch above,
+        # with each finger opened toward SteamVR's open hand by as much as the wearer's own is.
+        # controller_fingers 0 switches it off.
+        $open = Get-OpenHandPose
+        if ($open) { $added += ",`r`n    `"open_hand_pose`": `"$open`",`r`n    `"controller_fingers`": 1" }
     }
     # hand_settings_file: where Pythia Host keeps the hand numbers and choices for the driver, once it does.
     # Until that file is there, the driver goes by SteamVR's own settings.

@@ -172,6 +172,52 @@ int main() {
         expect(!own, "nothing while the pose is still is just standing still");
     }
 
+    // ---- the fingers of a hand that holds a controller ------------------------------------------
+    {
+        // A finger 8 cm long from its knuckle: straight, round a controller's grip, in a fist.
+        expect(pythia::FingerCurl(0.080, 0.080) == 0.f, "a straight finger is not closed at all");
+        expect(pythia::FingerCurl(0.058, 0.080) == 1.f, "a finger round a controller's grip is fully closed");
+        expect(pythia::FingerCurl(0.024, 0.080) == 1.f, "and so is one in a fist: there is nothing further to close onto");
+        const float half = pythia::FingerCurl(0.068, 0.080);
+        expect(half > 0.35f && half < 0.65f, "half way between is about half closed");
+        expect(pythia::FingerCurl(0.05, 0) == 0.f, "a finger with no length says nothing");
+        // A thumb beside a palm 7 cm wide: resting on the stick, and held out.
+        expect(pythia::ThumbCurl(0.035, 0.070) == 1.f, "a thumb resting by the index knuckle is down");
+        expect(pythia::ThumbCurl(0.085, 0.070) == 0.f, "a thumb held well out is up");
+
+        float shown[5];
+        pythia::ControllerTouch idle;
+        // The hand not seen: taken to be holding the controller.
+        pythia::FingerTargets(nullptr, idle, shown);
+        expect(shown[2] == 1.f && shown[3] == 1.f && shown[4] == 1.f, "unseen, the three lower fingers hold the controller");
+        expect(shown[1] < 0.5f, "unseen and off the trigger, the index finger is shown lifted");
+        pythia::ControllerTouch pulling;
+        pulling.trigger = 1.f;
+        pulling.thumbDown = true;
+        pythia::FingerTargets(nullptr, pulling, shown);
+        expect(shown[1] == 1.f && shown[0] == 1.f, "unseen, a pulled trigger and a touched stick close the index finger and the thumb");
+
+        // The hand seen with every finger straight.
+        pythia::Fingers open;
+        open.seen = true;
+        pythia::FingerTargets(&open, idle, shown);
+        expect(shown[0] == 0.f && shown[1] == 0.f && shown[2] == 0.f && shown[4] == 0.f, "seen open, it is shown open");
+        // Tracking says open, the controller says otherwise: the controller is believed.
+        pythia::ControllerTouch squeezing;
+        squeezing.trigger = 0.5f;
+        squeezing.grip = 1.f;
+        squeezing.thumbDown = true;
+        pythia::FingerTargets(&open, squeezing, shown);
+        expect(shown[1] >= 0.8f, "a half-pulled trigger has a finger on it, whatever tracking says");
+        expect(shown[2] >= 0.9f && shown[3] == 0.f, "a pressed grip closes the middle finger, and only that one");
+        expect(shown[0] == 1.f, "a touched stick has the thumb on it");
+
+        // One store for each hand.
+        pythia::FingersOf(0).curl[1] = 0.25f;
+        pythia::FingersOf(1).curl[1] = 0.75f;
+        expect(pythia::FingersOf(0).curl[1] == 0.25f && pythia::FingersOf(1).curl[1] == 0.75f, "left and right are kept apart");
+    }
+
     if (failed) {
         std::printf("host file check: %d of %d do not hold\n", failed, checks);
         return 1;
